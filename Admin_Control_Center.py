@@ -1072,11 +1072,25 @@ class AdminControlCenterApp:
                 except Exception as e:
                     messagebox.showerror("Export Failed", f"Could not export file: {e}")
 
+        def launch_c_kiosk():
+            kiosk_exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kiosk_launcher.exe")
+            if not os.path.exists(kiosk_exe):
+                messagebox.showerror("Launcher Missing", "kiosk_launcher.exe not found! Please compile with Build_Kiosk_Launcher.bat.")
+                return
+            try:
+                subprocess.Popen([kiosk_exe, "--target", "Microsoft Office-App-Services.exe", "--switch", "--lock-keys", "--hide-taskbar"])
+                messagebox.showinfo("C Kiosk Mode Started", "Native C Kiosk Engine started!\n- Desktop isolated & switched\n- Low-level keyboard hook active\n- Emergency exit: Alt+Shift+T or Alt+Shift+X")
+            except Exception as e:
+                messagebox.showerror("Launch Error", f"Failed to start C Kiosk Engine: {e}")
+
         btn_row = tk.Frame(win, bg=BG_CARD)
         btn_row.pack(fill="x", padx=24, pady=12)
 
         btn_export = self._create_hover_button(btn_row, "💾 Export .seb", "#334155", TEXT_WHITE, "#475569", export_seb)
         btn_export.pack(side="left")
+
+        btn_c_kiosk = self._create_hover_button(btn_row, "⚡ Launch C Kiosk", "#0D9488", "#FFFFFF", "#0F766E", launch_c_kiosk)
+        btn_c_kiosk.pack(side="left", padx=(8, 0))
 
         btn_save = self._create_hover_button(btn_row, "Save Rules & Policy", ACCENT_GREEN, "#FFFFFF", "#059669", save_policy)
         btn_save.pack(side="right")

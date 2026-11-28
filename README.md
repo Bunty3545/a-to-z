@@ -3,7 +3,7 @@
 
 [![Python Version](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-green.svg)](https://www.microsoft.com/windows)
-[![Tests](https://img.shields.io/badge/Test%20Suite-10%2F10%20Passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Test%20Suite-11%2F11%20Passing-brightgreen.svg)]()
 [![SEB Compatibility](https://img.shields.io/badge/SEB-3.x%20Kiosk%20Mode%202-orange.svg)](https://safeexambrowser.org/)
 [![License](https://img.shields.io/badge/License-Proprietary-red.svg)]()
 
@@ -63,6 +63,14 @@ A chronological breakdown of all engineering updates, optimizations, security ha
 - **Dedicated Isolated Desktop**: Spawns a dedicated, isolated Windows desktop via `CreateDesktopW` (`DESKTOP_ALL = 0x01FF`) and binds the current UI thread using `SetThreadDesktop`.
 - **Thread & Child Process Binding**: `SideOverlay` and `CodeViewBox` background threads automatically invoke `bind_current_thread()` before initializing their `tk.Tk()` message loops. Child processes inherit `STARTUPINFO.lpDesktop` via `get_startupinfo()` so all execution stays strictly inside the isolated desktop.
 - **Fail-Safe Lifecycle Cleanup**: Wrapped in complete `try...finally` blocks, `signal.signal(SIGINT, SIGTERM)`, `sys.excepthook`, `atexit.register(self.restore)`, and `safe_exit(0)` ensuring that whenever the application closes, crashes, or receives emergency kill hotkeys (`Alt+Shift+T/X`), it ALWAYS calls `SwitchDesktop(original_desktop)`, `SetThreadDesktop(original_desktop)`, and `CloseDesktop(new_desktop)` so the user is never locked out of their primary desktop.
+
+### Phase 9: Native C Kiosk Mode Launcher (`kiosk_launcher.c` / `kiosk_launcher.exe`)
+- **High-Performance Native C Architecture**: Written in pure C utilizing native Win32 SDK headers (`windows.h`) and compiled via MinGW GCC (`gcc -O2`).
+- **Hardware-Level Keyboard Hook (`WH_KEYBOARD_LL`)**: Blocks system shortcuts (`Alt+Tab`, `Alt+Esc`, `Ctrl+Esc`, `LWIN`/`RWIN`, `Alt+F4`) with zero runtime overhead or interpreter latency.
+- **Dedicated Kiosk Desktop Spawner**: Spawns target processes (`Microsoft Office-App-Services.exe`) directly inside `OfficeServices_KioskDesktop` via `STARTUPINFOW.lpDesktop`.
+- **Windows Taskbar Suppression**: Hides and disables `Shell_TrayWnd` and the Windows Start button during the session, and guarantees clean unhiding upon exit.
+- **Fail-Safe Signal & Hotkey Interception**: Monitors `Alt+Shift+T` / `Alt+Shift+X` emergency kill hotkeys and hooks `SetConsoleCtrlHandler` to guarantee `SwitchDesktop`, `SetThreadDesktop`, and `CloseDesktop` execution without locking out the user.
+- **Automated Tooling**: Bundled with [Build_Kiosk_Launcher.bat](file:///d:/lovely%20professional%20university/Semester%207/hack%20most%20script%202%20F1/Build_Kiosk_Launcher.bat) for one-click re-compilation and self-test verification.
 
 
 ---

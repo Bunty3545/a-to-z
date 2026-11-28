@@ -212,8 +212,17 @@ def run_tests():
     assert test_mgr.new_desktop is None, "new_desktop handle must be cleared after restore"
     print(f"Desktop Isolation Lifecycle OK: Created='{new_handle}', Restored='{orig_handle}', Cleaned=True")
 
+    print("=== TEST 11: Native C Kiosk Launcher (kiosk_launcher.exe) ===")
+    import subprocess
+    kiosk_exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kiosk_launcher.exe")
+    assert os.path.exists(kiosk_exe), "kiosk_launcher.exe binary must exist"
+    res = subprocess.run([kiosk_exe, "--test"], capture_output=True, text=True)
+    assert res.returncode == 0, f"kiosk_launcher.exe --test failed with code {res.returncode}: {res.stderr}"
+    assert "ALL C DESKTOP ISOLATION TESTS PASSED CLEANLY!" in res.stdout, "C launcher test output missing success marker"
+    print("Native C Kiosk Launcher (kiosk_launcher.exe --test): Verified OK")
+
     print("\n====================================")
-    print("✅ ALL 10 FUNCTIONAL TESTS PASSED!")
+    print("✅ ALL 11 FUNCTIONAL TESTS PASSED!")
     print("====================================")
 
 if __name__ == "__main__":
