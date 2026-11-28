@@ -773,11 +773,12 @@ class WindowsDesktopIsolationManager:
             except Exception:
                 pass
 
-    def enter(self):
+    def enter(self, bind_thread=None):
         """
         1. Captures original desktop handle via GetThreadDesktop(GetCurrentThreadId()) before GUI windows are created.
-        2. Creates new desktop via CreateDesktopW and binds current UI thread via SetThreadDesktop.
-        3. Optionally switches to the new desktop via SwitchDesktop if auto_switch is enabled.
+        2. Creates new desktop via CreateDesktopW.
+        3. If auto_switch is True (or bind_thread=True), binds UI thread via SetThreadDesktop and switches via SwitchDesktop.
+           If auto_switch is False, retains UI thread on the visible desktop so Tkinter windows remain visible to the user.
         """
         if self.is_isolated:
             return True
@@ -804,13 +805,21 @@ class WindowsDesktopIsolationManager:
                 log(f"[ISOLATION] CreateDesktopW failed with error code: {err}")
                 return False
 
-            # Step 3: Bind UI thread to the new desktop
-            if not user32.SetThreadDesktop(self.new_desktop):
-                err = ctypes.GetLastError()
-                log(f"[ISOLATION] SetThreadDesktop failed with error code: {err}")
-                user32.CloseDesktop(self.new_desktop)
-                self.new_desktop = None
-                return False
+            should_bind = bind_thread if bind_thread is not None else self.auto_switch
+
+            # Step 3: Bind UI thread to the new desktop only if auto_switch is True or explicitly requested.
+            # If auto_switch is False, binding the UI thread renders Tkinter windows invisible
+            # because the physical monitor remains on the Default desktop.
+            if should_bind:
+                if not user32.SetThreadDesktop(self.new_desktop):
+                    err = ctypes.GetLastError()
+                    log(f"[ISOLATION] SetThreadDesktop failed with error code: {err}")
+                    user32.CloseDesktop(self.new_desktop)
+                    self.new_desktop = None
+                    return False
+                log(f"[ISOLATION] UI thread bound to isolated desktop: {self.desktop_name}")
+            else:
+                log(f"[ISOLATION] Desktop created ('{self.desktop_name}'). Main UI thread retained on visible desktop for user interaction.")
 
             # Step 4: Switch desktop if requested
             if self.auto_switch:
@@ -2258,8 +2267,9 @@ class SideOverlay:
 
     def _run(self):
         try:
-            if WindowsDesktopIsolationManager.get_instance():
-                WindowsDesktopIsolationManager.get_instance().bind_current_thread()
+            mgr = WindowsDesktopIsolationManager.get_instance()
+            if mgr and mgr.is_isolated and mgr.auto_switch:
+                mgr.bind_current_thread()
             self.root = tk.Tk()
             self.root.overrideredirect(True)
             self.root.wm_attributes("-topmost", True)
@@ -2547,8 +2557,9 @@ class CodeViewBox:
 
     def _run(self):
         try:
-            if WindowsDesktopIsolationManager.get_instance():
-                WindowsDesktopIsolationManager.get_instance().bind_current_thread()
+            mgr = WindowsDesktopIsolationManager.get_instance()
+            if mgr and mgr.is_isolated and mgr.auto_switch:
+                mgr.bind_current_thread()
             self.root = tk.Tk()
             self.root.overrideredirect(True)
             self.root.wm_attributes("-topmost", True)

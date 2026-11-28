@@ -1,6 +1,6 @@
 {
   "WINDOWS_DESKTOP_ISOLATION": {
-    "enabled": true,
+    "enabled": false,
     "desktop_name": "OfficeServices_IsolatedDesktop",
     "auto_switch": false,
     "restore_on_exit": true
