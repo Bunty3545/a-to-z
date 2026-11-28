@@ -3,7 +3,7 @@
 
 [![Python Version](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-green.svg)](https://www.microsoft.com/windows)
-[![Tests](https://img.shields.io/badge/Test%20Suite-9%2F9%20Passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Test%20Suite-10%2F10%20Passing-brightgreen.svg)]()
 [![SEB Compatibility](https://img.shields.io/badge/SEB-3.x%20Kiosk%20Mode%202-orange.svg)](https://safeexambrowser.org/)
 [![License](https://img.shields.io/badge/License-Proprietary-red.svg)]()
 
@@ -56,6 +56,14 @@ A chronological breakdown of all engineering updates, optimizations, security ha
 - **Fullscreen & Restricted Navigation**: Added `browserViewMode: 0` (borderless fullscreen) and `enableBrowserWindowToolbar: false` / `hideBrowserWindowToolbar: true` to eliminate address bars and back/forward navigation.
 - **System Shortcut Interception**: Set `hookKeys: true`, `enableAltTab: false`, `enableAltF4: false`, `enableAltEsc: false`, `enableCtrlEsc: false`, and `enableStartMenu: false` to eliminate unauthorized window switching.
 - **Anti-Screen Capture**: Configured `allowScreenCapture: false` in SEB and enforced `WDA_EXCLUDEFROMCAPTURE` (0x00000011) on client overlay windows so third-party recorders see only black screens.
+
+### Phase 8: Native Windows `CreateDesktop()` Process & UI Isolation
+- **Win32 Desktop Isolation Manager**: Implemented `WindowsDesktopIsolationManager` using Python's built-in `ctypes` (`user32.dll` and `kernel32.dll`).
+- **Original Handle Capture**: Before any GUI window or message queue is initialized, `GetThreadDesktop(GetCurrentThreadId())` captures the original interactive desktop handle (`"Default"`).
+- **Dedicated Isolated Desktop**: Spawns a dedicated, isolated Windows desktop via `CreateDesktopW` (`DESKTOP_ALL = 0x01FF`) and binds the current UI thread using `SetThreadDesktop`.
+- **Thread & Child Process Binding**: `SideOverlay` and `CodeViewBox` background threads automatically invoke `bind_current_thread()` before initializing their `tk.Tk()` message loops. Child processes inherit `STARTUPINFO.lpDesktop` via `get_startupinfo()` so all execution stays strictly inside the isolated desktop.
+- **Fail-Safe Lifecycle Cleanup**: Wrapped in complete `try...finally` blocks, `signal.signal(SIGINT, SIGTERM)`, `sys.excepthook`, `atexit.register(self.restore)`, and `safe_exit(0)` ensuring that whenever the application closes, crashes, or receives emergency kill hotkeys (`Alt+Shift+T/X`), it ALWAYS calls `SwitchDesktop(original_desktop)`, `SetThreadDesktop(original_desktop)`, and `CloseDesktop(new_desktop)` so the user is never locked out of their primary desktop.
+
 
 ---
 

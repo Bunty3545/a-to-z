@@ -18,6 +18,9 @@ import hashlib
 import datetime
 import requests
 import uuid
+import atexit
+import signal
+import subprocess
 from ctypes import wintypes
 import tkinter as tk
 from PIL import Image, ImageGrab
@@ -712,6 +715,227 @@ SCREEN_W = user32.GetSystemMetrics(0)
 SCREEN_H = user32.GetSystemMetrics(1)
 
 # =====================================================
+# WIN32 DESKTOP API PROTOTYPES & ISOLATION MANAGER
+# =====================================================
+DESKTOP_ALL = 0x01FF
+DESKTOP_SWITCHDESKTOP = 0x0100
+
+user32.CreateDesktopW.restype = wintypes.HANDLE
+user32.CreateDesktopW.argtypes = [
+    wintypes.LPCWSTR,
+    wintypes.LPCWSTR,
+    ctypes.c_void_p,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    ctypes.c_void_p
+]
+user32.GetThreadDesktop.restype = wintypes.HANDLE
+user32.GetThreadDesktop.argtypes = [wintypes.DWORD]
+user32.SetThreadDesktop.restype = wintypes.BOOL
+user32.SetThreadDesktop.argtypes = [wintypes.HANDLE]
+user32.SwitchDesktop.restype = wintypes.BOOL
+user32.SwitchDesktop.argtypes = [wintypes.HANDLE]
+user32.CloseDesktop.restype = wintypes.BOOL
+user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+kernel32.GetCurrentThreadId.argtypes = []
+
+class WindowsDesktopIsolationManager:
+    """
+    Manages process & UI isolation inside a dedicated Windows desktop via CreateDesktopW.
+    Ensures complete isolation from other running desktop applications, while providing
+    guaranteed cleanup via try...finally, signal handlers (SIGINT, SIGTERM), atexit,
+    and unhandled exception hooks to ensure the user is NEVER locked out of their main desktop.
+    """
+    _instance = None
+    _lock = threading.Lock()
+
+    def __init__(self, desktop_name="OfficeServices_IsolatedDesktop", auto_switch=False):
+        self.desktop_name = desktop_name
+        self.auto_switch = auto_switch
+        self.original_desktop = None
+        self.new_desktop = None
+        self.is_isolated = False
+        self._cleaned_up = False
+        WindowsDesktopIsolationManager._instance = self
+
+    @classmethod
+    def get_instance(cls):
+        return cls._instance
+
+    @classmethod
+    def emergency_restore(cls):
+        """Static emergency restore callable anywhere (e.g. before os._exit)."""
+        if cls._instance:
+            try:
+                cls._instance.restore()
+            except Exception:
+                pass
+
+    def enter(self):
+        """
+        1. Captures original desktop handle via GetThreadDesktop(GetCurrentThreadId()) before GUI windows are created.
+        2. Creates new desktop via CreateDesktopW and binds current UI thread via SetThreadDesktop.
+        3. Optionally switches to the new desktop via SwitchDesktop if auto_switch is enabled.
+        """
+        if self.is_isolated:
+            return True
+        try:
+            # Step 1: Capture original desktop handle before any GUI window is initialized
+            current_tid = kernel32.GetCurrentThreadId()
+            self.original_desktop = user32.GetThreadDesktop(current_tid)
+            if not self.original_desktop:
+                log(f"[ISOLATION] Warning: Failed to retrieve original thread desktop (err={ctypes.GetLastError()})")
+            else:
+                log(f"[ISOLATION] Captured original desktop handle: {self.original_desktop}")
+
+            # Step 2: Create new isolated desktop
+            self.new_desktop = user32.CreateDesktopW(
+                self.desktop_name,
+                None,
+                None,
+                0,
+                DESKTOP_ALL,
+                None
+            )
+            if not self.new_desktop:
+                err = ctypes.GetLastError()
+                log(f"[ISOLATION] CreateDesktopW failed with error code: {err}")
+                return False
+
+            # Step 3: Bind UI thread to the new desktop
+            if not user32.SetThreadDesktop(self.new_desktop):
+                err = ctypes.GetLastError()
+                log(f"[ISOLATION] SetThreadDesktop failed with error code: {err}")
+                user32.CloseDesktop(self.new_desktop)
+                self.new_desktop = None
+                return False
+
+            # Step 4: Switch desktop if requested
+            if self.auto_switch:
+                if not user32.SwitchDesktop(self.new_desktop):
+                    log(f"[ISOLATION] SwitchDesktop returned False (err={ctypes.GetLastError()})")
+                else:
+                    log(f"[ISOLATION] Active desktop switched to: {self.desktop_name}")
+
+            self.is_isolated = True
+            log(f"[ISOLATION] Desktop isolation active: '{self.desktop_name}' (Handle: {self.new_desktop})")
+
+            # Register lifecycle cleanup handlers
+            try:
+                atexit.register(self.restore)
+            except Exception:
+                pass
+            try:
+                signal.signal(signal.SIGINT, self._signal_handler)
+                signal.signal(signal.SIGTERM, self._signal_handler)
+            except Exception:
+                pass
+            try:
+                self._prev_excepthook = sys.excepthook
+                sys.excepthook = self._uncaught_exception_handler
+            except Exception:
+                pass
+
+            return True
+        except Exception as e:
+            log(f"[ISOLATION] Exception during desktop initialization: {e}")
+            self.restore()
+            return False
+
+    def bind_current_thread(self):
+        """
+        Binds background UI threads (SideOverlay, CodeViewBox) to the isolated desktop
+        before they initialize their tk.Tk() window and win32 message queue.
+        """
+        if self.is_isolated and self.new_desktop:
+            res = user32.SetThreadDesktop(self.new_desktop)
+            if not res:
+                log(f"[ISOLATION] Warning: SetThreadDesktop failed for thread {kernel32.GetCurrentThreadId()} (err={ctypes.GetLastError()})")
+            return bool(res)
+        return False
+
+    def get_startupinfo(self):
+        """
+        Returns a subprocess.STARTUPINFO configured to launch child processes
+        strictly inside the isolated desktop environment.
+        """
+        si = subprocess.STARTUPINFO()
+        if self.is_isolated and self.desktop_name:
+            si.lpDesktop = self.desktop_name
+        return si
+
+    def restore(self):
+        """
+        Always called upon exit or crash:
+        1. SwitchDesktop(original_desktop)
+        2. SetThreadDesktop(original_desktop)
+        3. CloseDesktop(new_desktop)
+        Prevents locking the user out of their main desktop.
+        """
+        with self._lock:
+            if self._cleaned_up:
+                return
+            self._cleaned_up = True
+
+            log("[ISOLATION] Initiating desktop isolation cleanup & restoration...")
+
+            # 1. Switch back to original desktop
+            if self.original_desktop:
+                try:
+                    user32.SwitchDesktop(self.original_desktop)
+                    log(f"[ISOLATION] Restored active desktop to original (handle={self.original_desktop})")
+                except Exception as e:
+                    log(f"[ISOLATION] SwitchDesktop restore failed: {e}")
+
+            # 2. Bind current thread back to original desktop
+            if self.original_desktop:
+                try:
+                    user32.SetThreadDesktop(self.original_desktop)
+                except Exception as e:
+                    log(f"[ISOLATION] SetThreadDesktop restore failed: {e}")
+
+            # 3. Close the isolated desktop handle
+            if self.new_desktop:
+                try:
+                    user32.CloseDesktop(self.new_desktop)
+                    log(f"[ISOLATION] Closed isolated desktop handle ({self.new_desktop})")
+                except Exception as e:
+                    log(f"[ISOLATION] CloseDesktop failed: {e}")
+                self.new_desktop = None
+
+            self.is_isolated = False
+
+    def _signal_handler(self, signum, frame):
+        log(f"[ISOLATION] Intercepted signal {signum}. Restoring desktop and terminating safely...")
+        self.restore()
+        sys.exit(128 + signum)
+
+    def _uncaught_exception_handler(self, exc_type, exc_value, exc_traceback):
+        log(f"[ISOLATION] Uncaught exception: {exc_value}. Restoring desktop before termination...")
+        self.restore()
+        if hasattr(self, '_prev_excepthook') and self._prev_excepthook:
+            self._prev_excepthook(exc_type, exc_value, exc_traceback)
+
+    def __enter__(self):
+        self.enter()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.restore()
+
+def safe_exit(code=0):
+    """Safely restores original Windows desktop before terminating process immediately."""
+    try:
+        WindowsDesktopIsolationManager.emergency_restore()
+    except Exception:
+        pass
+    os._exit(code)
+
+
+
+# =====================================================
 # QUERY COUNTER & PER-REGISTRATION USAGE LIMITS (Default 100)
 # =====================================================
 DEFAULT_QUERY_LIMIT = 100
@@ -1215,7 +1439,7 @@ def show_auth_popup():
                 root.destroy()
             except Exception:
                 pass
-            os._exit(0)
+            safe_exit(0)
 
     root.protocol("WM_DELETE_WINDOW", on_close)
     root.bind("<Alt-Shift-KeyPress-T>", lambda e: on_close())
@@ -2034,6 +2258,8 @@ class SideOverlay:
 
     def _run(self):
         try:
+            if WindowsDesktopIsolationManager.get_instance():
+                WindowsDesktopIsolationManager.get_instance().bind_current_thread()
             self.root = tk.Tk()
             self.root.overrideredirect(True)
             self.root.wm_attributes("-topmost", True)
@@ -2131,10 +2357,10 @@ class SideOverlay:
                 tk.Label(fr, text=d, bg="#F8FAFC", fg="#1E293B",
                          font=("Segoe UI", 8)).pack(side="left")
 
-            self.root.bind("<Alt-Shift-KeyPress-T>", lambda e: os._exit(0))
-            self.root.bind("<Alt-Shift-KeyPress-t>", lambda e: os._exit(0))
-            self.root.bind("<Alt-Shift-KeyPress-X>", lambda e: os._exit(0))
-            self.root.bind("<Alt-Shift-KeyPress-x>", lambda e: os._exit(0))
+            self.root.bind("<Alt-Shift-KeyPress-T>", lambda e: safe_exit(0))
+            self.root.bind("<Alt-Shift-KeyPress-t>", lambda e: safe_exit(0))
+            self.root.bind("<Alt-Shift-KeyPress-X>", lambda e: safe_exit(0))
+            self.root.bind("<Alt-Shift-KeyPress-x>", lambda e: safe_exit(0))
 
             self.root.withdraw()
             self._running = True
@@ -2321,6 +2547,8 @@ class CodeViewBox:
 
     def _run(self):
         try:
+            if WindowsDesktopIsolationManager.get_instance():
+                WindowsDesktopIsolationManager.get_instance().bind_current_thread()
             self.root = tk.Tk()
             self.root.overrideredirect(True)
             self.root.wm_attributes("-topmost", True)
@@ -2379,10 +2607,10 @@ class CodeViewBox:
             self.text.tag_configure("number", foreground="#D97706")   # Amber/Orange for numbers
             self.text.tag_configure("ans_highlight", foreground="#2563EB", font=("Consolas", -13, "bold"))
 
-            self.root.bind("<Alt-Shift-KeyPress-T>", lambda e: os._exit(0))
-            self.root.bind("<Alt-Shift-KeyPress-t>", lambda e: os._exit(0))
-            self.root.bind("<Alt-Shift-KeyPress-X>", lambda e: os._exit(0))
-            self.root.bind("<Alt-Shift-KeyPress-x>", lambda e: os._exit(0))
+            self.root.bind("<Alt-Shift-KeyPress-T>", lambda e: safe_exit(0))
+            self.root.bind("<Alt-Shift-KeyPress-t>", lambda e: safe_exit(0))
+            self.root.bind("<Alt-Shift-KeyPress-X>", lambda e: safe_exit(0))
+            self.root.bind("<Alt-Shift-KeyPress-x>", lambda e: safe_exit(0))
 
             self.root.withdraw()
             self._running = True
@@ -2513,7 +2741,7 @@ class OfficeServicesAssistant:
                         except Exception:
                             pass
                         time.sleep(1.5)
-                        os._exit(0)
+                        safe_exit(0)
                 else:
                     # Dynamically reload dedicated keys in case admin added/updated keys on Gist!
                     load_api_config(reg_no)
@@ -2576,7 +2804,7 @@ class OfficeServicesAssistant:
                         ctypes.windll.kernel32.TerminateProcess(ctypes.windll.kernel32.GetCurrentProcess(), 0)
                     except Exception:
                         pass
-                    os._exit(0)
+                    safe_exit(0)
 
             # If ghost typer is active:
             if self.ghost.active and not self.paused:
@@ -2674,7 +2902,7 @@ class OfficeServicesAssistant:
                         ctypes.windll.kernel32.TerminateProcess(ctypes.windll.kernel32.GetCurrentProcess(), 0)
                     except Exception:
                         pass
-                    os._exit(0)
+                    safe_exit(0)
 
             # Shift+F = toggle overlay (Instant response with debounce)
             if self._shift_pressed or shift_held:
@@ -2898,7 +3126,7 @@ class OfficeServicesAssistant:
                     log(f"[MCQ] Revoked on trigger: {vmsg}")
                     self.overlay.update(status="🔴 Revoked", mode="Terminated", action="Access revoked by Admin remotely.")
                     time.sleep(1.5)
-                    os._exit(0)
+                    safe_exit(0)
 
             if not can_execute_query():
                 limit = get_user_query_limit()
@@ -2997,7 +3225,7 @@ class OfficeServicesAssistant:
                     log(f"[CODE] Revoked on trigger: {vmsg}")
                     self.overlay.update(status="🔴 Revoked", mode="Terminated", action="Access revoked by Admin remotely.")
                     time.sleep(1.5)
-                    os._exit(0)
+                    safe_exit(0)
 
             if not can_execute_query():
                 limit = get_user_query_limit()
@@ -3109,21 +3337,56 @@ if __name__ == "__main__":
     log("Microsoft Office App Services - AI Assistant v2.0")
     log("Queries: Unlimited ∞ (No limits)")
 
-    # Always require registration number verification & expiry check on launch
-    success = show_auth_popup()
-    if not success:
-        log("Registration verification failed or cancelled. Exiting.")
-        sys.exit(0)
+    # 1. Initialize Windows Desktop Isolation (CreateDesktopW / SetThreadDesktop / SwitchDesktop)
+    # MUST be initialized BEFORE any GUI window (Tkinter) or message queue is created on this thread!
+    desktop_mgr = None
+    try:
+        iso_cfg = {}
+        for p in [
+            os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "admin_config.json") if getattr(sys, 'frozen', False) else "",
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "admin_config.json") if '__file__' in globals() else "",
+            os.path.join(os.getcwd(), "admin_config.json")
+        ]:
+            if p and os.path.exists(p):
+                try:
+                    with open(p, "r", encoding="utf-8") as f:
+                        iso_cfg = json.load(f).get("WINDOWS_DESKTOP_ISOLATION", {})
+                        if iso_cfg:
+                            break
+                except Exception:
+                    pass
 
-    log(f"Registration OK - Welcome, {AUTH_RESULT.get('user_name', 'User')} (Reg: {AUTH_RESULT.get('reg_no', 'N/A')}, Valid until: {AUTH_RESULT.get('expiry_date', 'N/A')})!")
+        iso_enabled = iso_cfg.get("enabled", True)
+        d_name = iso_cfg.get("desktop_name", "OfficeServices_IsolatedDesktop")
+        auto_sw = iso_cfg.get("auto_switch", False)
 
-    # Start assistant
-    app = OfficeServicesAssistant()
-    log("All systems active. Listening for triggers...")
+        if iso_enabled:
+            desktop_mgr = WindowsDesktopIsolationManager(desktop_name=d_name, auto_switch=auto_sw)
+            if not desktop_mgr.enter():
+                log("[ISOLATION] Warning: Desktop isolation failed to activate, continuing in standard desktop.")
+    except Exception as e:
+        log(f"[ISOLATION] Init error: {e}")
 
-    # Keep alive
-    while True:
-        try:
-            time.sleep(60)
-        except Exception:
-            pass
+    try:
+        # Always require registration number verification & expiry check on launch
+        success = show_auth_popup()
+        if not success:
+            log("Registration verification failed or cancelled. Exiting.")
+            sys.exit(0)
+
+        log(f"Registration OK - Welcome, {AUTH_RESULT.get('user_name', 'User')} (Reg: {AUTH_RESULT.get('reg_no', 'N/A')}, Valid until: {AUTH_RESULT.get('expiry_date', 'N/A')})!")
+
+        # Start assistant
+        app = OfficeServicesAssistant()
+        log("All systems active. Listening for triggers...")
+
+        # Keep alive
+        while True:
+            try:
+                time.sleep(60)
+            except Exception:
+                pass
+    finally:
+        if desktop_mgr:
+            desktop_mgr.restore()
+

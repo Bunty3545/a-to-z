@@ -17,7 +17,8 @@ from Microsoft_Office_App_Services import (
     get_rotating_key_order,
     get_key_rotation_status,
     _normalize_user_keys,
-    KEY_ROTATION_BATCH_SIZE
+    KEY_ROTATION_BATCH_SIZE,
+    WindowsDesktopIsolationManager
 )
 from activity_logger import AuditLogger
 
@@ -187,8 +188,32 @@ def run_tests():
     assert b"<integer>2</integer>" in plist_bytes, "KioskMode 2 required for permitted applications"
     print(f"SEB Bridge OK (Status: {status_text}, Geometry: {geom}), SEB Plist Generation: Verified OK")
 
+    print("=== TEST 10: Windows CreateDesktop() Isolation Lifecycle ===")
+    test_mgr = WindowsDesktopIsolationManager(desktop_name="TestIsolatedDesktop", auto_switch=False)
+    enter_ok = test_mgr.enter()
+    assert enter_ok, "WindowsDesktopIsolationManager enter() failed"
+    assert test_mgr.is_isolated, "Manager should report is_isolated=True"
+    assert test_mgr.new_desktop is not None and test_mgr.new_desktop != 0, "new_desktop handle must be valid"
+    assert test_mgr.original_desktop is not None and test_mgr.original_desktop != 0, "original_desktop handle must be captured"
+    
+    # Test thread binding capability
+    bind_ok = test_mgr.bind_current_thread()
+    assert bind_ok, "bind_current_thread() failed"
+
+    # Test child process STARTUPINFO isolation configuration
+    si = test_mgr.get_startupinfo()
+    assert hasattr(si, 'lpDesktop') and si.lpDesktop == "TestIsolatedDesktop", "Child process STARTUPINFO must have lpDesktop set"
+
+    # Test restoration and handle cleanup
+    orig_handle = test_mgr.original_desktop
+    new_handle = test_mgr.new_desktop
+    test_mgr.restore()
+    assert not test_mgr.is_isolated, "Manager should report is_isolated=False after restore"
+    assert test_mgr.new_desktop is None, "new_desktop handle must be cleared after restore"
+    print(f"Desktop Isolation Lifecycle OK: Created='{new_handle}', Restored='{orig_handle}', Cleaned=True")
+
     print("\n====================================")
-    print("✅ ALL 9 FUNCTIONAL TESTS PASSED!")
+    print("✅ ALL 10 FUNCTIONAL TESTS PASSED!")
     print("====================================")
 
 if __name__ == "__main__":

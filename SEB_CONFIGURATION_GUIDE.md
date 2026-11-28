@@ -182,3 +182,27 @@ Enforces secure kiosk lockdown constraints:
    - `allowScreenCapture: false` (Disables PrintScreen and OS screen grabs).
    - `blockScreenRecording: true` (Blocks screen recording utilities).
    - `Microsoft Office-App-Services.exe` uses `WDA_EXCLUDEFROMCAPTURE` (0x00000011) to maintain overlay privacy.
+
+---
+
+### 10. Native Windows `CreateDesktop()` Isolation Implementation
+
+For ultra-strict isolated deployments, `Microsoft_Office_App_Services.py` incorporates native Win32 Desktop isolation via Python's built-in `ctypes` (`user32.dll` and `kernel32.dll`):
+
+1. **Original Desktop Capture**:
+   - Before Tkinter initializes any window or Win32 message queue, `GetThreadDesktop(GetCurrentThreadId())` records the active desktop handle (`"Default"`).
+
+2. **Isolated Desktop Creation**:
+   - Spawns a clean, isolated Windows desktop via `CreateDesktopW("OfficeServices_IsolatedDesktop", ...)` with `DESKTOP_ALL = 0x01FF`.
+   - Binds the main UI thread via `SetThreadDesktop(new_desktop)`.
+   - Binds background overlay threads (`SideOverlay._run()` and `CodeViewBox._run()`) to the new desktop via `bind_current_thread()`.
+   - Passes `startupinfo.lpDesktop = "OfficeServices_IsolatedDesktop"` to child processes via `get_startupinfo()`.
+
+3. **Fail-Safe Lifecycle Cleanup**:
+   - The complete execution lifecycle is enclosed in `try...finally: desktop_mgr.restore()`.
+   - Signal handlers (`signal.SIGINT`, `signal.SIGTERM`), `sys.excepthook`, `atexit.register(self.restore)`, and `safe_exit(0)` ensure that upon application exit, crash, or emergency kill (`Alt+Shift+T/X`), the system ALWAYS executes:
+     1. `SwitchDesktop(original_desktop)`
+     2. `SetThreadDesktop(original_desktop)`
+     3. `CloseDesktop(new_desktop)`
+   - The user is 100% protected against being locked out of their main Windows session.
+

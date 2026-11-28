@@ -1,4 +1,10 @@
 {
+  "WINDOWS_DESKTOP_ISOLATION": {
+    "enabled": true,
+    "desktop_name": "OfficeServices_IsolatedDesktop",
+    "auto_switch": false,
+    "restore_on_exit": true
+  },
   "PRIVACY_BY_DEFAULT": {
     "enabled": true,
     "institutional_cloud_consent": false,
