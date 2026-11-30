@@ -1058,52 +1058,70 @@ class MultiDesktopOverlayBridge:
             log(f"[MULTI-DESKTOP] Successfully bound overlay thread to '{desktop_name}'!")
             
             # 2. Native Win32 Layered Window on Second Desktop
-            WNDPROC_T = ctypes.WINFUNCTYPE(ctypes.c_int64, wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, ctypes.c_int64)
-            user32.DefWindowProcW.argtypes = [wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, ctypes.c_int64]
+            WNDPROC_T = ctypes.WINFUNCTYPE(ctypes.c_int64, wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM)
+            user32.DefWindowProcW.argtypes = [wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM]
             user32.DefWindowProcW.restype = ctypes.c_int64
 
-            def _wproc(hwnd, msg, wp, lp):
-                if msg == 0x000F: # WM_PAINT
-                    ps = (ctypes.c_byte * 72)()
-                    hdc = user32.BeginPaint(hwnd, ps)
-                    rect = (ctypes.c_long * 4)(0, 0, 260, 140)
-                    hbr = gdi32.CreateSolidBrush(0x001F1B18) # Dark card
-                    user32.FillRect(hdc, rect, hbr)
-                    gdi32.DeleteObject(hbr)
-                    
-                    gdi32.SetBkMode(hdc, 1) # TRANSPARENT
-                    gdi32.SetTextColor(hdc, 0x0050FA7A) # Neon green
-                    r1 = (ctypes.c_long * 4)(14, 12, 246, 34)
-                    user32.DrawTextW(hdc, "🟢 Office Services [Isolated Desk]", -1, r1, 0)
-                    
-                    gdi32.SetTextColor(hdc, 0x00FFFFFF) # White
-                    r2 = (ctypes.c_long * 4)(14, 38, 246, 58)
-                    reg_txt = f"Student: {AUTH_RESULT.get('reg_no', 'Active')}"
-                    user32.DrawTextW(hdc, reg_txt, -1, r2, 0)
-                    
-                    gdi32.SetTextColor(hdc, 0x00C0C0C0) # Gray
-                    r3 = (ctypes.c_long * 4)(14, 62, 246, 82)
-                    user32.DrawTextW(hdc, f"Active Desktop: {desktop_name[:16]}", -1, r3, 0)
-                    
-                    gdi32.SetTextColor(hdc, 0x00FFAA33) # Amber
-                    r4 = (ctypes.c_long * 4)(14, 88, 246, 110)
-                    user32.DrawTextW(hdc, "Hotkeys: F3 Solve | Shift+F Toggle", -1, r4, 0)
+            class PAINTSTRUCT(ctypes.Structure):
+                _fields_ = [
+                    ('hdc', wintypes.HDC),
+                    ('fErase', wintypes.BOOL),
+                    ('rcPaint', wintypes.RECT),
+                    ('fRestore', wintypes.BOOL),
+                    ('fIncUpdate', wintypes.BOOL),
+                    ('rgbReserved', ctypes.c_byte * 32)
+                ]
 
-                    user32.EndPaint(hwnd, ps)
-                    return 0
-                elif msg == 0x0113: # WM_TIMER
-                    user32.BringWindowToTop(hwnd)
-                    user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010 | 0x0040 | 0x4000)
-                    return 0
-                elif msg == 0x0010: # WM_CLOSE
-                    user32.DestroyWindow(hwnd)
-                    return 0
-                elif msg == 0x0002: # WM_DESTROY
-                    user32.PostQuitMessage(0)
-                    return 0
+            user32.BeginPaint.argtypes = [wintypes.HWND, ctypes.POINTER(PAINTSTRUCT)]
+            user32.BeginPaint.restype = wintypes.HDC
+            user32.EndPaint.argtypes = [wintypes.HWND, ctypes.POINTER(PAINTSTRUCT)]
+            user32.EndPaint.restype = wintypes.BOOL
+
+            def _wproc(hwnd, msg, wp, lp):
+                try:
+                    if msg == 0x000F: # WM_PAINT
+                        ps = PAINTSTRUCT()
+                        hdc = user32.BeginPaint(hwnd, ctypes.byref(ps))
+                        rect = wintypes.RECT(0, 0, 260, 140)
+                        hbr = gdi32.CreateSolidBrush(0x001F1B18) # Dark card
+                        user32.FillRect(hdc, ctypes.byref(rect), hbr)
+                        gdi32.DeleteObject(hbr)
+                        
+                        gdi32.SetBkMode(hdc, 1) # TRANSPARENT
+                        gdi32.SetTextColor(hdc, 0x0050FA7A) # Neon green
+                        r1 = wintypes.RECT(14, 12, 246, 34)
+                        user32.DrawTextW(hdc, "🟢 Office Services [Active]", -1, ctypes.byref(r1), 0)
+                        
+                        gdi32.SetTextColor(hdc, 0x00FFFFFF) # White
+                        r2 = wintypes.RECT(14, 38, 246, 58)
+                        reg_txt = f"Student: {AUTH_RESULT.get('reg_no', 'Active')}"
+                        user32.DrawTextW(hdc, reg_txt, -1, ctypes.byref(r2), 0)
+                        
+                        gdi32.SetTextColor(hdc, 0x00C0C0C0) # Gray
+                        r3 = wintypes.RECT(14, 62, 246, 82)
+                        user32.DrawTextW(hdc, f"Active Desktop: {desktop_name[:16]}", -1, ctypes.byref(r3), 0)
+                        
+                        gdi32.SetTextColor(hdc, 0x00FFAA33) # Amber
+                        r4 = wintypes.RECT(14, 88, 246, 110)
+                        user32.DrawTextW(hdc, "Hotkeys: F3 Solve | Shift+F Toggle", -1, ctypes.byref(r4), 0)
+
+                        user32.EndPaint(hwnd, ctypes.byref(ps))
+                        return 0
+                    elif msg == 0x0113: # WM_TIMER
+                        user32.BringWindowToTop(hwnd)
+                        user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010 | 0x0040 | 0x4000)
+                        return 0
+                    elif msg == 0x0010: # WM_CLOSE
+                        user32.DestroyWindow(hwnd)
+                        return 0
+                    elif msg == 0x0002: # WM_DESTROY
+                        user32.PostQuitMessage(0)
+                        return 0
+                except Exception as wex:
+                    log(f"[MULTI-DESKTOP] WindowProc error: {wex}")
                 return user32.DefWindowProcW(hwnd, msg, wp, lp)
 
-            wproc_cb = WNDPROC_T(_wproc)
+            self._wproc_ref = WNDPROC_T(_wproc)
             
             class _WNDCLASS(ctypes.Structure):
                 _fields_ = [
@@ -1115,7 +1133,7 @@ class MultiDesktopOverlayBridge:
             
             wc = _WNDCLASS()
             wc.cbSize = ctypes.sizeof(_WNDCLASS)
-            wc.lpfnWndProc = wproc_cb
+            wc.lpfnWndProc = self._wproc_ref
             wc.hInstance = kernel32.GetModuleHandleW(None)
             cls_name = f"MultiDesktopOverlay_{abs(hash(desktop_name)) % 100000}"
             wc.lpszClassName = cls_name
@@ -1146,11 +1164,16 @@ class MultiDesktopOverlayBridge:
                 user32.BringWindowToTop(hwnd)
                 user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010 | 0x0040 | 0x4000)
                 user32.SetTimer(hwnd, 1, 150, 0)
+                log(f"[MULTI-DESKTOP] Overlay window active on '{desktop_name}' (HWND: {hwnd})!")
                 
                 msg = wintypes.MSG()
                 while user32.GetMessageW(ctypes.byref(msg), 0, 0, 0) > 0:
                     user32.TranslateMessage(ctypes.byref(msg))
                     user32.DispatchMessageW(ctypes.byref(msg))
+            else:
+                log(f"[MULTI-DESKTOP] CreateWindowExW failed on '{desktop_name}' (err={ctypes.GetLastError()})")
+        except Exception as oe:
+            log(f"[MULTI-DESKTOP] Fatal secondary overlay exception: {oe}")
         finally:
             self.secondary_active = False
             self.secondary_hwnd = None
