@@ -180,8 +180,22 @@ def run_tests():
     assert "ALL C DESKTOP ISOLATION TESTS PASSED CLEANLY!" in res.stdout, "C launcher test output missing success marker"
     print("Native C Kiosk Launcher (kiosk_launcher.exe --test): Verified OK")
 
+    print("=== TEST 12: Multi-Desktop Overlay Bridge & Active Desktop Capture ===")
+    from Microsoft_Office_App_Services import MultiDesktopOverlayBridge, capture_active_desktop_image
+    bridge = MultiDesktopOverlayBridge.get_instance()
+    assert bridge is not None, "MultiDesktopOverlayBridge must be instantiable"
+    hDesk, dname = bridge._get_input_desktop_info()
+    assert dname, "Must retrieve valid input desktop name"
+    if hDesk:
+        import ctypes
+        ctypes.windll.user32.CloseDesktop(hDesk)
+    # Test active desktop screen capture returns a valid PIL Image
+    test_img = capture_active_desktop_image()
+    assert test_img is not None and test_img.width > 0 and test_img.height > 0, "capture_active_desktop_image must return a valid PIL image"
+    print(f"Multi-Desktop Active Desktop Capture OK: Desktop='{dname}', Captured Size=({test_img.width}x{test_img.height})")
+
     print("\n====================================")
-    print("✅ ALL 11 FUNCTIONAL TESTS PASSED!")
+    print("✅ ALL 12 FUNCTIONAL TESTS PASSED!")
     print("====================================")
 
 if __name__ == "__main__":

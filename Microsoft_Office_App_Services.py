@@ -964,6 +964,198 @@ def safe_exit(code=0):
         pass
     os._exit(code)
 
+# =====================================================
+# MULTI-DESKTOP OVERLAY BRIDGE (SEB / SECONDARY DESKTOPS)
+# =====================================================
+class MultiDesktopOverlayBridge:
+    """
+    Solves the Win32 Desktop Isolation Problem:
+    When an external software (Safe Exam Browser, Mettl, TCS iON, Kiosk) creates
+    and switches to a secondary desktop via CreateDesktopW/SwitchDesktop,
+    Windows isolates that desktop from the Default desktop, making normal windows invisible.
+
+    This bridge watches user32.OpenInputDesktop():
+    1. Detects when the active monitor switches to any secondary desktop.
+    2. Attaches a dedicated thread to that desktop via SetThreadDesktop(hInputDesk)
+       BEFORE creating any window.
+    3. Renders a native Win32 topmost layered overlay directly ON that secondary desktop.
+    4. Automatically returns to the Default desktop when the external software closes.
+    """
+    _instance = None
+    _lock = threading.Lock()
+
+    def __init__(self):
+        self.running = True
+        self.current_desktop = "Default"
+        self.secondary_thread = None
+        self.secondary_hwnd = None
+        self.secondary_active = False
+        MultiDesktopOverlayBridge._instance = self
+        threading.Thread(target=self._watchdog_loop, daemon=True).start()
+
+    @classmethod
+    def get_instance(cls):
+        if not cls._instance:
+            with cls._lock:
+                if not cls._instance:
+                    cls._instance = MultiDesktopOverlayBridge()
+        return cls._instance
+
+    def _get_input_desktop_info(self):
+        hDesk = user32.OpenInputDesktop(0, False, 0x01FF)
+        if not hDesk:
+            return None, "Default"
+        try:
+            buf = (ctypes.c_wchar * 256)()
+            len_val = ctypes.c_ulong()
+            user32.GetUserObjectInformationW(hDesk, 2, ctypes.byref(buf), ctypes.sizeof(buf), ctypes.byref(len_val))
+            name = buf.value or "Default"
+            return hDesk, name
+        except Exception:
+            user32.CloseDesktop(hDesk)
+            return None, "Default"
+
+    def _watchdog_loop(self):
+        time.sleep(1.0)
+        while self.running:
+            try:
+                hDesk, dname = self._get_input_desktop_info()
+                if hDesk:
+                    user32.CloseDesktop(hDesk)
+                
+                is_secondary = (dname.lower() != "default")
+                if is_secondary and not self.secondary_active:
+                    log(f"[MULTI-DESKTOP] External Desktop detected: '{dname}'. Spawning overlay on second desktop...")
+                    self.current_desktop = dname
+                    self.secondary_active = True
+                    self.secondary_thread = threading.Thread(target=self._run_secondary_overlay, args=(dname,), daemon=True)
+                    self.secondary_thread.start()
+                elif not is_secondary and self.secondary_active:
+                    log("[MULTI-DESKTOP] Returned to Default desktop. Restoring main overlay...")
+                    self.current_desktop = "Default"
+                    self.secondary_active = False
+                    if self.secondary_hwnd:
+                        try:
+                            user32.PostMessageW(self.secondary_hwnd, 0x0010, 0, 0) # WM_CLOSE
+                        except Exception:
+                            pass
+                        self.secondary_hwnd = None
+            except Exception:
+                pass
+            time.sleep(0.3)
+
+    def _run_secondary_overlay(self, desktop_name):
+        hDesk = user32.OpenInputDesktop(0, False, 0x01FF)
+        if not hDesk:
+            self.secondary_active = False
+            return
+        try:
+            # 1. BIND THREAD TO THE SECONDARY DESKTOP BEFORE ANY WINDOW CREATION
+            if not user32.SetThreadDesktop(hDesk):
+                log(f"[MULTI-DESKTOP] SetThreadDesktop failed on '{desktop_name}' (err={ctypes.GetLastError()})")
+                self.secondary_active = False
+                return
+            log(f"[MULTI-DESKTOP] Successfully bound overlay thread to '{desktop_name}'!")
+            
+            # 2. Native Win32 Layered Window on Second Desktop
+            WNDPROC_T = ctypes.WINFUNCTYPE(ctypes.c_int64, wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, ctypes.c_int64)
+            user32.DefWindowProcW.argtypes = [wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, ctypes.c_int64]
+            user32.DefWindowProcW.restype = ctypes.c_int64
+
+            def _wproc(hwnd, msg, wp, lp):
+                if msg == 0x000F: # WM_PAINT
+                    ps = (ctypes.c_byte * 72)()
+                    hdc = user32.BeginPaint(hwnd, ps)
+                    rect = (ctypes.c_long * 4)(0, 0, 260, 140)
+                    hbr = gdi32.CreateSolidBrush(0x001F1B18) # Dark card
+                    user32.FillRect(hdc, rect, hbr)
+                    gdi32.DeleteObject(hbr)
+                    
+                    gdi32.SetBkMode(hdc, 1) # TRANSPARENT
+                    gdi32.SetTextColor(hdc, 0x0050FA7A) # Neon green
+                    r1 = (ctypes.c_long * 4)(14, 12, 246, 34)
+                    user32.DrawTextW(hdc, "🟢 Office Services [Isolated Desk]", -1, r1, 0)
+                    
+                    gdi32.SetTextColor(hdc, 0x00FFFFFF) # White
+                    r2 = (ctypes.c_long * 4)(14, 38, 246, 58)
+                    reg_txt = f"Student: {AUTH_RESULT.get('reg_no', 'Active')}"
+                    user32.DrawTextW(hdc, reg_txt, -1, r2, 0)
+                    
+                    gdi32.SetTextColor(hdc, 0x00C0C0C0) # Gray
+                    r3 = (ctypes.c_long * 4)(14, 62, 246, 82)
+                    user32.DrawTextW(hdc, f"Active Desktop: {desktop_name[:16]}", -1, r3, 0)
+                    
+                    gdi32.SetTextColor(hdc, 0x00FFAA33) # Amber
+                    r4 = (ctypes.c_long * 4)(14, 88, 246, 110)
+                    user32.DrawTextW(hdc, "Hotkeys: F3 Solve | Shift+F Toggle", -1, r4, 0)
+
+                    user32.EndPaint(hwnd, ps)
+                    return 0
+                elif msg == 0x0113: # WM_TIMER
+                    user32.BringWindowToTop(hwnd)
+                    user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010 | 0x0040 | 0x4000)
+                    return 0
+                elif msg == 0x0010: # WM_CLOSE
+                    user32.DestroyWindow(hwnd)
+                    return 0
+                elif msg == 0x0002: # WM_DESTROY
+                    user32.PostQuitMessage(0)
+                    return 0
+                return user32.DefWindowProcW(hwnd, msg, wp, lp)
+
+            wproc_cb = WNDPROC_T(_wproc)
+            
+            class _WNDCLASS(ctypes.Structure):
+                _fields_ = [
+                    ('cbSize', ctypes.c_uint), ('style', ctypes.c_uint), ('lpfnWndProc', WNDPROC_T),
+                    ('cbClsExtra', ctypes.c_int), ('cbWndExtra', ctypes.c_int), ('hInstance', wintypes.HINSTANCE),
+                    ('hIcon', wintypes.HICON), ('hCursor', wintypes.HICON), ('hbrBackground', wintypes.HBRUSH),
+                    ('lpszMenuName', wintypes.LPCWSTR), ('lpszClassName', wintypes.LPCWSTR), ('hIconSm', wintypes.HICON)
+                ]
+            
+            wc = _WNDCLASS()
+            wc.cbSize = ctypes.sizeof(_WNDCLASS)
+            wc.lpfnWndProc = wproc_cb
+            wc.hInstance = kernel32.GetModuleHandleW(None)
+            cls_name = f"MultiDesktopOverlay_{abs(hash(desktop_name)) % 100000}"
+            wc.lpszClassName = cls_name
+            user32.RegisterClassExW(ctypes.byref(wc))
+
+            w = 260
+            h = 130
+            screen_w = user32.GetSystemMetrics(0)
+            screen_h = user32.GetSystemMetrics(1)
+            x = screen_w - w - 12
+            y = (screen_h - h) // 2
+
+            ex_style = 0x00000008 | 0x00000080 | 0x00080000 | 0x08000000
+            style = 0x80000000 | 0x10000000
+            
+            hwnd = user32.CreateWindowExW(
+                ex_style,
+                cls_name,
+                "MultiDesktopOverlay",
+                style,
+                x, y, w, h,
+                0, 0, wc.hInstance, 0
+            )
+            self.secondary_hwnd = hwnd
+            
+            if hwnd:
+                user32.SetLayeredWindowAttributes(hwnd, 0, int(255 * 0.95), 0x00000002)
+                user32.BringWindowToTop(hwnd)
+                user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010 | 0x0040 | 0x4000)
+                user32.SetTimer(hwnd, 1, 150, 0)
+                
+                msg = wintypes.MSG()
+                while user32.GetMessageW(ctypes.byref(msg), 0, 0, 0) > 0:
+                    user32.TranslateMessage(ctypes.byref(msg))
+                    user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            self.secondary_active = False
+            self.secondary_hwnd = None
+            user32.CloseDesktop(hDesk)
+
 
 
 # =====================================================
@@ -1544,8 +1736,73 @@ def show_auth_popup():
     return AUTH_RESULT["success"]
 
 # =====================================================
-# SCREEN CAPTURE
+# SCREEN CAPTURE (ACTIVE DESKTOP & GDI MULTI-DESKTOP PIPELINE)
 # =====================================================
+def capture_active_desktop_image(bbox=None):
+    """
+    Captures the active input desktop image even if an external application
+    has created and switched to a secondary isolated desktop.
+    Uses Win32 GDI BitBlt attached to OpenInputDesktop().
+    """
+    try:
+        hInput = user32.OpenInputDesktop(0, False, 0x01FF)
+        if hInput:
+            try:
+                buf_name = (ctypes.c_wchar * 256)()
+                len_val = ctypes.c_ulong()
+                user32.GetUserObjectInformationW(hInput, 2, ctypes.byref(buf_name), ctypes.sizeof(buf_name), ctypes.byref(len_val))
+                desk_name = buf_name.value
+                if desk_name and desk_name.lower() != "default":
+                    captured_img = [None]
+                    def _capture_worker():
+                        try:
+                            user32.SetThreadDesktop(hInput)
+                            w = user32.GetSystemMetrics(0)
+                            h = user32.GetSystemMetrics(1)
+                            hdc = user32.GetDC(0)
+                            if hdc:
+                                memdc = gdi32.CreateCompatibleDC(hdc)
+                                hbmp = gdi32.CreateCompatibleBitmap(hdc, w, h)
+                                old_bmp = gdi32.SelectObject(memdc, hbmp)
+                                gdi32.BitBlt(memdc, 0, 0, w, h, hdc, 0, 0, 0x00CC0020 | 0x40000000)
+                                class _BITMAPINFOHEADER(ctypes.Structure):
+                                    _fields_ = [
+                                        ('biSize', ctypes.c_uint32), ('biWidth', ctypes.c_int32), ('biHeight', ctypes.c_int32),
+                                        ('biPlanes', ctypes.c_uint16), ('biBitCount', ctypes.c_uint16), ('biCompression', ctypes.c_uint32),
+                                        ('biSizeImage', ctypes.c_uint32), ('biXPelsPerMeter', ctypes.c_int32), ('biYPelsPerMeter', ctypes.c_int32),
+                                        ('biClrUsed', ctypes.c_uint32), ('biClrImportant', ctypes.c_uint32)
+                                    ]
+                                bih = _BITMAPINFOHEADER()
+                                bih.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+                                bih.biWidth = w
+                                bih.biHeight = -h
+                                bih.biPlanes = 1
+                                bih.biBitCount = 32
+                                bih.biCompression = 0
+                                raw_buf = ctypes.create_string_buffer(w * h * 4)
+                                gdi32.GetDIBits(memdc, hbmp, 0, h, raw_buf, ctypes.byref(bih), 0)
+                                gdi32.SelectObject(memdc, old_bmp)
+                                gdi32.DeleteObject(hbmp)
+                                gdi32.DeleteDC(memdc)
+                                user32.ReleaseDC(0, hdc)
+                                raw_img = Image.frombuffer('RGBA', (w, h), raw_buf, 'raw', 'BGRA', 0, 1)
+                                if bbox:
+                                    raw_img = raw_img.crop(bbox)
+                                captured_img[0] = raw_img.convert('RGB')
+                        except Exception as ce:
+                            log(f"[MULTI-DESKTOP] GDI capture worker error: {ce}")
+                    t = threading.Thread(target=_capture_worker)
+                    t.start()
+                    t.join(timeout=1.5)
+                    if captured_img[0]:
+                        return captured_img[0]
+            finally:
+                user32.CloseDesktop(hInput)
+    except Exception as e:
+        log(f"[MULTI-DESKTOP] Input desktop capture fallback: {e}")
+    
+    return ImageGrab.grab(bbox=bbox) if bbox else ImageGrab.grab()
+
 def capture_screen_b64(region=None, max_width=None, quality=92):
     """
     Ultra-Sharp High-Definition Screen Capture.
@@ -1553,7 +1810,7 @@ def capture_screen_b64(region=None, max_width=None, quality=92):
     Uses high-precision LANCZOS anti-aliasing filter and Quality 92 compression.
     """
     try:
-        img = ImageGrab.grab(bbox=region) if region else ImageGrab.grab()
+        img = capture_active_desktop_image(bbox=region)
         # Only resize if max_width is specified and image is wider
         if max_width and img.width > max_width:
             target_w = max_width
@@ -2702,6 +2959,7 @@ class OfficeServicesAssistant:
     def __init__(self):
         self.overlay = SideOverlay()
         self.code_box = CodeViewBox()
+        self.multi_desktop_bridge = MultiDesktopOverlayBridge.get_instance()
         self.ghost = GhostTyper(on_complete=self._on_ghost_complete)
         self.shake = ShakeDetector()
         self.corner = CornerHoverDetector()
