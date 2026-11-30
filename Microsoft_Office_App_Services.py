@@ -1757,14 +1757,23 @@ def capture_active_desktop_image(bbox=None):
                     def _capture_worker():
                         try:
                             user32.SetThreadDesktop(hInput)
-                            w = user32.GetSystemMetrics(0)
-                            h = user32.GetSystemMetrics(1)
+                            # Multi-Monitor Virtual Screen Bounds (Covers Primary, Secondary Screens & VM windows)
+                            vx = user32.GetSystemMetrics(76) # SM_XVIRTUALSCREEN
+                            vy = user32.GetSystemMetrics(77) # SM_YVIRTUALSCREEN
+                            vw = user32.GetSystemMetrics(78) # SM_CXVIRTUALSCREEN
+                            vh = user32.GetSystemMetrics(79) # SM_CYVIRTUALSCREEN
+                            if vw <= 0 or vh <= 0:
+                                vx, vy = 0, 0
+                                vw = user32.GetSystemMetrics(0)
+                                vh = user32.GetSystemMetrics(1)
+                            
+                            w, h = vw, vh
                             hdc = user32.GetDC(0)
                             if hdc:
                                 memdc = gdi32.CreateCompatibleDC(hdc)
                                 hbmp = gdi32.CreateCompatibleBitmap(hdc, w, h)
                                 old_bmp = gdi32.SelectObject(memdc, hbmp)
-                                gdi32.BitBlt(memdc, 0, 0, w, h, hdc, 0, 0, 0x00CC0020 | 0x40000000)
+                                gdi32.BitBlt(memdc, 0, 0, w, h, hdc, vx, vy, 0x00CC0020 | 0x40000000)
                                 class _BITMAPINFOHEADER(ctypes.Structure):
                                     _fields_ = [
                                         ('biSize', ctypes.c_uint32), ('biWidth', ctypes.c_int32), ('biHeight', ctypes.c_int32),

@@ -1,0 +1,14 @@
+<Configuration>
+  <VGpu>Enable</VGpu>
+  <Networking>Enable</Networking>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>D:\lovely professional university\Semester 7\hack most script 2 F1</HostFolder>
+      <SandboxFolder>C:\Project</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>C:\Project\Microsoft_Office_App_Services_Updated.exe</Command>
+  </LogonCommand>
+</Configuration>
