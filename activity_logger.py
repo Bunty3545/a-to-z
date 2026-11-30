@@ -116,7 +116,7 @@ class AuditLogger:
         """
         Privacy by Default:
         Ensures student telemetry, proctoring metrics, and screenshots are kept strictly local
-        unless an institution explicitly enables optional cloud components (e.g. SEB Server)
+        unless an institution explicitly enables optional cloud components
         with explicit informed consent.
         """
         try:
@@ -178,7 +178,7 @@ class AuditLogger:
 
             # Privacy by Default Guard:
             # Prevents sending data or screenshots to external cloud servers unless an institution
-            # enables optional components like SEB Server or screen proctoring with explicit consent.
+            # enables optional components or remote proctoring with explicit consent.
             privacy_cfg = self._get_privacy_config()
             privacy_active = privacy_cfg.get("enabled", True)
             has_cloud_consent = privacy_cfg.get("institutional_cloud_consent", False)

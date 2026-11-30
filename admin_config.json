@@ -8,7 +8,7 @@
   "PRIVACY_BY_DEFAULT": {
     "enabled": true,
     "institutional_cloud_consent": false,
-    "seb_server_url": "",
+    "central_server_url": "",
     "cloud_screen_proctoring": false,
     "proctored_video_calls": false
   },

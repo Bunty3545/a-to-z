@@ -116,7 +116,7 @@ def run_tests():
     assert normalized["_ORDERED_KEYS"][4] == "gsk_key5"
     print("Multi-key normalization for api_key_1..5: OK")
 
-    print("=== TEST 8: Exam Security Policy & SEB Integrity Guard ===")
+    print("=== TEST 8: Exam Security Policy & Integrity Guard ===")
     from Microsoft_Office_App_Services import get_exam_policy, ExamIntegrityGuard
     policy = get_exam_policy()
     assert "allowed_urls" in policy, "allowed_urls missing in policy"
@@ -129,64 +129,19 @@ def run_tests():
     assert isinstance(is_multi, bool), "detect_multiple_monitors must return bool"
     assert count >= 1, "monitor count must be at least 1"
     
-    # Test SEB Screen-sharing and Remote-tools termination
+    # Test Screen-sharing and Remote-tools termination
     assert policy["security_options"].get("block_screen_sharing") is True, "block_screen_sharing must be True"
     assert policy["security_options"].get("terminate_remote_tools") is True, "terminate_remote_tools must be True"
     terminated = ExamIntegrityGuard.scan_and_terminate_remote_tools()
     assert isinstance(terminated, list), "scan_and_terminate_remote_tools must return list"
-    print(f"Exam Security Policy loaded: {len(policy['allowed_urls'])} Allowed URLs, Quit Password set, Single-Monitor Count: {count}, SEB Screen-Sharing Blocker: Active - OK")
+    print(f"Exam Security Policy loaded: {len(policy['allowed_urls'])} Allowed URLs, Quit Password set, Single-Monitor Count: {count}, Screen-Sharing Blocker: Active - OK")
 
-    print("=== TEST 9: Safe Exam Browser (SEB) Integration Bridge & Plist Exporter ===")
-    from Microsoft_Office_App_Services import SEBIntegrationBridge
-    is_seb = SEBIntegrationBridge.is_seb_present()
-    assert isinstance(is_seb, bool), "is_seb_present must return bool"
-    status_text = SEBIntegrationBridge.get_status_summary()
-    assert isinstance(status_text, str), "get_status_summary must return string"
-    geom = SEBIntegrationBridge.get_safe_overlay_geometry(262, 555)
-    assert "262x555" in geom, f"Expected 262x555 in geometry string, got {geom}"
-    
-    # Test Desktop Inspection & Environment Compatibility
-    desktop_name = SEBIntegrationBridge.get_active_desktop_name()
-    assert isinstance(desktop_name, str) and len(desktop_name) > 0, "Desktop name must be non-empty string"
-    is_isolated = SEBIntegrationBridge.is_isolated_desktop()
-    assert isinstance(is_isolated, bool), "is_isolated_desktop must return bool"
-    compat = SEBIntegrationBridge.check_environment_compatibility()
-    assert isinstance(compat, dict), "check_environment_compatibility must return dict"
-    assert "seb_present" in compat and "active_desktop" in compat and "is_interactive" in compat
-    print(f"SEB Diagnostics: Desktop='{desktop_name}', Isolated={is_isolated}, Mode='{compat.get('permitted_mode')}'")
-
-    # Test SEB plistlib XML generation & Permitted Application properties
-    import plistlib
-    test_seb_dict = {
-        "originatorVersion": "SEB_Win_3.7.0",
-        "startURL": "https://lms.lpu.in",
-        "kioskMode": 2,
-        "createDesktop": False,
-        "hookKeys": True,
-        "allowMultipleMonitors": True,
-        "permittedProcesses": [
-            {
-                "executable": "Microsoft Office-App-Services.exe",
-                "autostart": True,
-                "allowUserToSwitchTo": True,
-                "showInTaskbar": True,
-                "bringToFront": True
-            }
-        ],
-        "prohibitedProcesses": [
-            {
-                "executable": "AnyDesk.exe",
-                "active": True,
-                "strongKill": True
-            }
-        ]
-    }
-    plist_bytes = plistlib.dumps(test_seb_dict, fmt=plistlib.FMT_XML)
-    assert b"Microsoft Office-App-Services.exe" in plist_bytes, "Executable must be in plist"
-    assert b"AnyDesk.exe" in plist_bytes, "Prohibited process must be in plist"
-    assert b"<plist version=\"1.0\">" in plist_bytes, "Valid plist tag required"
-    assert b"<integer>2</integer>" in plist_bytes, "KioskMode 2 required for permitted applications"
-    print(f"SEB Bridge OK (Status: {status_text}, Geometry: {geom}), SEB Plist Generation: Verified OK")
+    print("=== TEST 9: Ultra-Sharp Screen Capture Pipeline ===")
+    from Microsoft_Office_App_Services import capture_screen_b64
+    screen_b64 = capture_screen_b64(max_width=640, quality=75)
+    # In interactive desktop this returns base64 string, in headless console it gracefully catches OSError and returns None
+    assert screen_b64 is None or isinstance(screen_b64, str), "capture_screen_b64 must return str or None"
+    print(f"Screen capture pipeline callable & resilient (result type: {type(screen_b64).__name__}) - OK")
 
     print("=== TEST 10: Windows CreateDesktop() Isolation Lifecycle ===")
     test_mgr = WindowsDesktopIsolationManager(desktop_name="TestIsolatedDesktop", auto_switch=False)

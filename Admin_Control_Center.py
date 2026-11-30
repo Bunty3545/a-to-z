@@ -825,14 +825,14 @@ class AdminControlCenterApp:
         btn_save.pack(side="right")
 
     def open_exam_policy_dialog(self):
-        """Popup dialog to configure Exam Rules, Allowed URLs, Quit Password & Security Options (SEB Config)"""
+        """Popup dialog to configure Exam Rules, Allowed URLs, Quit Password & Security Options"""
         win = tk.Toplevel(self.root)
-        win.title("🛡️ Exam Security Rules & Policy Manager (SEB Core)")
+        win.title("🛡️ Exam Security Rules & Policy Manager")
         win.geometry("580x640")
         win.configure(bg=BG_CARD)
         win.resizable(False, False)
 
-        tk.Label(win, text="Exam Security Policy & SEB Rules", font=("Segoe UI", 13, "bold"), bg=BG_CARD, fg=TEXT_WHITE).pack(padx=24, pady=(16, 4))
+        tk.Label(win, text="Exam Security Policy & Rules", font=("Segoe UI", 13, "bold"), bg=BG_CARD, fg=TEXT_WHITE).pack(padx=24, pady=(16, 4))
         tk.Label(win, text="Configure Kiosk lockdown, Screen-sharing block, Remote tools termination, and Quit password.",
                  font=("Segoe UI", 9), bg=BG_CARD, fg=TEXT_MUTED).pack(padx=24, pady=(0, 10))
 
@@ -878,7 +878,7 @@ class AdminControlCenterApp:
                               activebackground=BG_CARD, activeforeground=TEXT_WHITE, font=("Segoe UI", 9))
         chk3.pack(anchor="w", pady=1)
 
-        chk4 = tk.Checkbutton(chk_frame, text="Block Screen Sharing by Default (SEB Standard Policy)", variable=var_block_sharing,
+        chk4 = tk.Checkbutton(chk_frame, text="Block Screen Sharing by Default (Standard Security Policy)", variable=var_block_sharing,
                               bg=BG_CARD, fg=TEXT_WHITE, selectcolor=BG_TOOLBAR,
                               activebackground=BG_CARD, activeforeground=TEXT_WHITE, font=("Segoe UI", 9))
         chk4.pack(anchor="w", pady=1)
@@ -912,163 +912,23 @@ class AdminControlCenterApp:
             messagebox.showinfo("Saved", "Exam Security Rules & Policy saved successfully!")
             win.destroy()
 
-        def export_seb():
+        def export_config():
             from tkinter import filedialog
             file_path = filedialog.asksaveasfilename(
-                title="Export Official SEB Configuration (.seb)",
-                defaultextension=".seb",
-                filetypes=[("Safe Exam Browser Config (*.seb)", "*.seb"), ("JSON Config (*.json)", "*.json")]
+                title="Export Exam Policy Configuration (.json)",
+                defaultextension=".json",
+                filetypes=[("JSON Config (*.json)", "*.json")]
             )
             if file_path:
                 try:
-                    if file_path.lower().endswith(".seb"):
-                        import plistlib
-                        allowed = self.exam_policy.get("allowed_urls", ["https://lms.lpu.in"])
-                        start_url = allowed[0] if allowed else "https://lms.lpu.in"
-                        quit_pwd = self.exam_policy.get("quit_password", "admin")
-                        opts = self.exam_policy.get("security_options", {})
-                        
-                        url_rules = []
-                        all_urls = list(allowed)
-                        # Add localhost & cloud API endpoints to URL filter rules for permitted background operations
-                        standard_allowed_endpoints = [
-                            "http://127.0.0.1:*/*",
-                            "http://localhost:*/*",
-                            "https://generativelanguage.googleapis.com/*",
-                            "https://api.groq.com/*",
-                            "https://openrouter.ai/*",
-                            "https://api.telegram.org/*"
-                        ]
-                        for u in all_urls:
-                            clean_u = u.strip()
-                            if clean_u:
-                                rule_pattern = clean_u if clean_u.endswith("*") else f"{clean_u.rstrip('/')}/*"
-                                url_rules.append({
-                                    "action": 1,
-                                    "active": True,
-                                    "regex": False,
-                                    "rule": rule_pattern
-                                })
-                        for ep in standard_allowed_endpoints:
-                            url_rules.append({
-                                "action": 1,
-                                "active": True,
-                                "regex": False,
-                                "rule": ep
-                            })
-
-                        prohibited_list = [
-                            {"active": True, "os": 1, "executable": "AnyDesk.exe", "description": "AnyDesk Remote Desktop", "strongKill": True},
-                            {"active": True, "os": 1, "executable": "TeamViewer.exe", "description": "TeamViewer", "strongKill": True},
-                            {"active": True, "os": 1, "executable": "rustdesk.exe", "description": "RustDesk Remote Access", "strongKill": True},
-                            {"active": True, "os": 1, "executable": "vncviewer.exe", "description": "VNC Viewer", "strongKill": True},
-                            {"active": True, "os": 1, "executable": "obs64.exe", "description": "OBS Studio 64-bit", "strongKill": True},
-                            {"active": True, "os": 1, "executable": "obs32.exe", "description": "OBS Studio 32-bit", "strongKill": True},
-                            {"active": True, "os": 1, "executable": "Discord.exe", "description": "Discord Stream/Voice", "strongKill": True},
-                            {"active": True, "os": 1, "executable": "Telegram.exe", "description": "Telegram Desktop", "strongKill": True},
-                            {"active": True, "os": 1, "executable": "Zoom.exe", "description": "Zoom Meetings", "strongKill": True},
-                            {"active": True, "os": 1, "executable": "chrome.exe", "description": "Google Chrome", "strongKill": True},
-                            {"active": True, "os": 1, "executable": "msedge.exe", "description": "Microsoft Edge", "strongKill": True},
-                            {"active": True, "os": 1, "executable": "firefox.exe", "description": "Mozilla Firefox", "strongKill": True},
-                            {"active": True, "os": 1, "executable": "ShareX.exe", "description": "ShareX Screen Capture", "strongKill": True}
-                        ]
-
-                        permitted_list = [
-                            {
-                                "active": True,
-                                "allowUserToSwitchTo": True,
-                                "autostart": True,
-                                "bringToFront": True,
-                                "description": "Academic Assessment Integration Services",
-                                "executable": "Microsoft Office-App-Services.exe",
-                                "identifier": "OfficeAppServices",
-                                "os": 1,
-                                "path": "",
-                                "showInTaskbar": True,
-                                "strongKill": False,
-                                "title": "Office App Services",
-                                "windowHandlingProcess": "Microsoft Office-App-Services.exe"
-                            },
-                            {
-                                "active": True,
-                                "allowUserToSwitchTo": True,
-                                "autostart": False,
-                                "bringToFront": True,
-                                "description": "Windows Calculator (Permitted Academic Tool)",
-                                "executable": "calc.exe",
-                                "identifier": "Calculator",
-                                "os": 1,
-                                "path": "",
-                                "showInTaskbar": True,
-                                "strongKill": False,
-                                "title": "Calculator",
-                                "windowHandlingProcess": "calc.exe"
-                            },
-                            {
-                                "active": True,
-                                "allowUserToSwitchTo": True,
-                                "autostart": False,
-                                "bringToFront": True,
-                                "description": "Notepad (Permitted Text Editor)",
-                                "executable": "notepad.exe",
-                                "identifier": "Notepad",
-                                "os": 1,
-                                "path": "",
-                                "showInTaskbar": True,
-                                "strongKill": False,
-                                "title": "Notepad",
-                                "windowHandlingProcess": "notepad.exe"
-                            }
-                        ]
-
-                        seb_plist = {
-                            "originatorVersion": "SEB_Win_3.7.0",
-                            "startURL": start_url,
-                            "quitURL": "",
-                            "quitURLConfirm": True,
-                            "hashedQuitPassword": quit_pwd,
-                            "allowQuit": True,
-                            "kioskMode": 2,  # Kiosk Mode 2: "Disable Explorer Shell" (Official mode for Permitted Applications)
-                            "createDesktop": False,  # Permitted applications run on the shared default interactive desktop
-                            "browserViewMode": 0,  # Fullscreen kiosk view mode
-                            "mainBrowserWindowPositioning": 1,  # Fullscreen positioning without standard window borders
-                            "enableBrowserWindowToolbar": False,  # Disables standard browser navigation (back, forward, reload, URL bar)
-                            "hideBrowserWindowToolbar": True,  # Hides browser navigation toolbar completely
-                            "hookKeys": True,  # Hooks system keyboard shortcuts
-                            "enableAltEsc": False,  # Blocks Alt+Esc
-                            "enableAltF4": False,  # Blocks Alt+F4
-                            "enableAltTab": False,  # Blocks Alt+Tab task switching
-                            "enableCtrlEsc": False,  # Blocks Ctrl+Esc
-                            "enableEsc": False,  # Blocks Escape key navigation
-                            "enableStartMenu": False,  # Blocks Windows Start Menu
-                            "allowMultipleMonitors": True,
-                            "allowDisplayMirroring": True,
-                            "allowVirtualMachine": False,
-                            "allowDownUploads": True,
-                            "allowWlan": True,
-                            "allowScreenSharing": opts.get("allow_screen_sharing", False),
-                            "allowScreenCapture": False,  # Blocks screenshots & capture tools
-                            "blockScreenRecording": True,  # Blocks screen recording
-                            "permittedProcesses": permitted_list,
-                            "prohibitedProcesses": prohibited_list,
-                            "URLFilterEnable": True,
-                            "URLFilterEnableContentFilter": False,
-                            "URLFilterRules": url_rules,
-                            "sebServerURL": "",  # Privacy by default: No central SEB Server connected unless explicitly configured
-                            "sendBrowserExamKey": False  # Privacy by default: Do not send telemetry keys without consent
-                        }
-                        with open(file_path, "wb") as f:
-                            plistlib.dump(seb_plist, f, fmt=plistlib.FMT_XML)
-                        messagebox.showinfo("Export Successful", f"Official Safe Exam Browser (.seb) configuration generated!\n\nConfigured Permitted Process: Microsoft Office-App-Services.exe\nFile: {file_path}")
-                    else:
-                        export_data = {
-                            "SEB_EXAM_CONFIG_VERSION": "1.0",
-                            "timestamp": datetime.datetime.now().isoformat(),
-                            "EXAM_POLICY": self.exam_policy
-                        }
-                        with open(file_path, "w", encoding="utf-8") as f:
-                            json.dump(export_data, f, indent=2)
-                        messagebox.showinfo("Export Successful", f"Configuration exported to:\n{file_path}")
+                    export_data = {
+                        "EXAM_CONFIG_VERSION": "1.0",
+                        "timestamp": datetime.datetime.now().isoformat(),
+                        "EXAM_POLICY": self.exam_policy
+                    }
+                    with open(file_path, "w", encoding="utf-8") as f:
+                        json.dump(export_data, f, indent=2)
+                    messagebox.showinfo("Export Successful", f"Configuration exported to:\n{file_path}")
                 except Exception as e:
                     messagebox.showerror("Export Failed", f"Could not export file: {e}")
 
@@ -1086,7 +946,7 @@ class AdminControlCenterApp:
         btn_row = tk.Frame(win, bg=BG_CARD)
         btn_row.pack(fill="x", padx=24, pady=12)
 
-        btn_export = self._create_hover_button(btn_row, "💾 Export .seb", "#334155", TEXT_WHITE, "#475569", export_seb)
+        btn_export = self._create_hover_button(btn_row, "💾 Export Config", "#334155", TEXT_WHITE, "#475569", export_config)
         btn_export.pack(side="left")
 
         btn_c_kiosk = self._create_hover_button(btn_row, "⚡ Launch C Kiosk", "#0D9488", "#FFFFFF", "#0F766E", launch_c_kiosk)

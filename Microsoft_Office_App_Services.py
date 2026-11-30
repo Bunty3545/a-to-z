@@ -590,7 +590,7 @@ REMOTE_SHARING_PROCESSES = {
     @staticmethod
     def scan_and_terminate_remote_tools():
         """
-        SEB Core Integrity Principle:
+        Integrity Principle:
         Detects and terminates unauthorized background remote-access tools
         (AnyDesk, TeamViewer, VNC, OBS, Zoom, Discord) and screen-sharing utilities.
         """
@@ -625,10 +625,10 @@ REMOTE_SHARING_PROCESSES = {
             
             if terminated:
                 names = ", ".join([f"{n} ({d})" for n, d in terminated])
-                log(f"[SEB INTEGRITY] Blocked & Terminated remote sharing process: {names}")
+                log(f"[INTEGRITY] Blocked & Terminated remote sharing process: {names}")
                 try:
                     import activity_logger
-                    activity_logger.log_proctor_alert(f"SEB Rule Violation: Unauthorized screen-sharing / remote tool terminated: {names}")
+                    activity_logger.log_proctor_alert(f"Rule Violation: Unauthorized screen-sharing / remote tool terminated: {names}")
                 except Exception:
                     pass
             return terminated
@@ -668,7 +668,7 @@ REMOTE_SHARING_PROCESSES = {
                                 pass
                             break
             
-            # 3. Screen sharing & remote tools termination (SEB Core Rule)
+            # 3. Screen sharing & remote tools termination
             ExamIntegrityGuard.scan_and_terminate_remote_tools()
         except Exception:
             pass
@@ -1526,14 +1526,11 @@ def show_auth_popup():
 # =====================================================
 def capture_screen_b64(region=None, max_width=None, quality=92):
     """
-    Ultra-Sharp High-Definition Screen Capture with SEB Desktop Isolation Guard.
+    Ultra-Sharp High-Definition Screen Capture.
     Preserves 100% crystal-clear font text, code tokens, and MCQ options for AI and Telegram.
     Uses high-precision LANCZOS anti-aliasing filter and Quality 92 compression.
     """
     try:
-        if SEBIntegrationBridge.is_isolated_desktop():
-            log("[SEB DIAGNOSTIC] Screen capture gracefully suspended: Windows active desktop is isolated by SEB policy.")
-            return None
         img = ImageGrab.grab(bbox=region) if region else ImageGrab.grab()
         # Only resize if max_width is specified and image is wider
         if max_width and img.width > max_width:
@@ -1545,11 +1542,7 @@ def capture_screen_b64(region=None, max_width=None, quality=92):
         img.save(buf, format="JPEG", quality=quality, optimize=False)
         return base64.b64encode(buf.getvalue()).decode()
     except Exception as e:
-        err_msg = str(e).lower()
-        if "screen grab failed" in err_msg or "handle is invalid" in err_msg:
-            log(f"[SEB LIFECYCLE] Screen capture paused during desktop transition or lock: {e}")
-        else:
-            log(f"Screenshot error: {e}")
+        log(f"Screenshot error: {e}")
         return None
 
 # =====================================================
@@ -2135,104 +2128,8 @@ class GhostTyper:
 # =====================================================
 
 # =====================================================
-# SAFE EXAM BROWSER (SEB) INTEGRATION & COEXISTENCE BRIDGE
+# OVERLAY & UI WIDGETS
 # =====================================================
-class SEBIntegrationBridge:
-    """
-    Manages supported coexistence with Safe Exam Browser (SEB)
-    when running as an administrator-approved Permitted Application.
-    """
-    _seb_cached_state = None
-    _last_check = 0
-
-    @classmethod
-    def is_seb_present(cls):
-        """Checks if SafeExamBrowser.exe or SebWindowsService.exe is currently active."""
-        now = time.time()
-        if cls._seb_cached_state is not None and (now - cls._last_check < 4):
-            return cls._seb_cached_state
-        cls._last_check = now
-        try:
-            import psutil
-            for proc in psutil.process_iter(['name']):
-                pname = (proc.info.get('name') or '').lower()
-                if pname in ('safeexambrowser.exe', 'sebwindowsservice.exe', 'seb.exe'):
-                    if cls._seb_cached_state is not True:
-                        log("[SEB INTEGRATION] Safe Exam Browser runtime detected. Operating under Permitted Application parameters.")
-                    cls._seb_cached_state = True
-                    return True
-        except Exception:
-            pass
-        cls._seb_cached_state = False
-        return False
-
-    @classmethod
-    def get_active_desktop_name(cls):
-        """
-        Inspects the active input desktop using Win32 OpenInputDesktop.
-        Returns desktop name ('Default', 'SEB Desktop', etc.) or 'Isolated/SecureDesktop'.
-        """
-        try:
-            hdesk = user32.OpenInputDesktop(0, False, 0x0001)
-            if not hdesk:
-                return "Isolated/SecureDesktop"
-            buf = ctypes.create_unicode_buffer(256)
-            needed = wintypes.DWORD()
-            ok = user32.GetUserObjectInformationW(hdesk, 2, buf, 512, ctypes.byref(needed))
-            user32.CloseDesktop(hdesk)
-            if ok:
-                return buf.value
-        except Exception as e:
-            log(f"[SEB INTEGRATION] Desktop inspection notice: {e}")
-        return "Unknown"
-
-    @classmethod
-    def is_isolated_desktop(cls):
-        """
-        Detects if Windows is currently on an isolated desktop (e.g. SEB Kiosk Mode 1 desktop,
-        UAC secure desktop, or Winlogon lock screen) where screen capture/overlays are restricted.
-        """
-        dname = cls.get_active_desktop_name()
-        if dname.lower() in ("default", ""):
-            return False
-        return True
-
-    @classmethod
-    def check_environment_compatibility(cls):
-        """
-        Returns a structured diagnostic dictionary of the current SEB runtime environment.
-        """
-        seb_active = cls.is_seb_present()
-        desktop = cls.get_active_desktop_name()
-        isolated = cls.is_isolated_desktop()
-        return {
-            "seb_present": seb_active,
-            "active_desktop": desktop,
-            "is_interactive": not isolated,
-            "permitted_mode": "Kiosk Mode 2 (Explorer Shell Disabled)" if (seb_active and not isolated) else ("Kiosk Mode 1 (Desktop Isolated)" if (seb_active and isolated) else "Standard Windows Environment"),
-            "screen_access_available": not isolated
-        }
-
-    @classmethod
-    def get_status_summary(cls):
-        if cls.is_seb_present():
-            if cls.is_isolated_desktop():
-                return "🛡️ SEB (Desktop Isolated)"
-            return "🛡️ SEB Active (Permitted)"
-        return "🌐 Standard Mode"
-
-    @classmethod
-    def get_safe_overlay_geometry(cls, width=262, height=555):
-        """
-        Adjusts overlay window positioning to avoid overlapping SEB's custom taskbar
-        which is positioned at the bottom of the screen (typically 40-44px height).
-        """
-        is_seb = cls.is_seb_present()
-        taskbar_margin = 44 if is_seb else 6
-        x = SCREEN_W - width - 6
-        y = (SCREEN_H - height - taskbar_margin) // 2
-        return f"{width}x{height}+{x}+{max(10, y)}"
-
 class SideOverlay:
     def __init__(self):
         self.root = None
@@ -2276,7 +2173,9 @@ class SideOverlay:
             self.root.wm_attributes("-alpha", 0.98)
             self.root.config(bg="#F8FAFC")
             w, h = 262, 555
-            self.root.geometry(SEBIntegrationBridge.get_safe_overlay_geometry(w, h))
+            x = SCREEN_W - w - 6
+            y = (SCREEN_H - h) // 2
+            self.root.geometry(f"{w}x{h}+{x}+{max(10, y)}")
             try:
                 hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
                 style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
@@ -3096,11 +2995,6 @@ class OfficeServicesAssistant:
             log(f"Paste error: {e}")
 
     def _capture_screenshot(self):
-        if SEBIntegrationBridge.is_isolated_desktop():
-            log("[F6] Capture suspended: Safe Exam Browser is operating on an isolated desktop.")
-            self.overlay.update(status="🛡️ SEB Mode", mode="Desktop Restricted", action="Screen capture suspended by SEB desktop policy.")
-            return
-
         if len(self._screenshots) >= 5:
             log("[F6] Max 5 screenshots. Press F9 to clear.")
             self.overlay.update(action="Max 5 screenshots. F9 to clear.")
@@ -3153,12 +3047,8 @@ class OfficeServicesAssistant:
             restore_cursor() # Instantly restore normal cursor so + never gets stuck!
 
             if not img:
-                if SEBIntegrationBridge.is_isolated_desktop():
-                    log("[MCQ] Screen capture suspended: Safe Exam Browser is operating on an isolated desktop.")
-                    self.overlay.update(status="🛡️ SEB Mode", mode="Desktop Restricted", action="Screen capture suspended by SEB desktop policy.")
-                else:
-                    log("[MCQ] Screen grab failed or returned empty.")
-                    self.overlay.update(status="🟡 Warning", mode="Capture Failed", action="Screen grab failed. Ensure display is accessible.")
+                log("[MCQ] Screen grab failed or returned empty.")
+                self.overlay.update(status="🟡 Warning", mode="Capture Failed", action="Screen grab failed. Ensure display is accessible.")
                 return
 
             raw = query_ai(images_b64=[img], mode="mcq")
@@ -3253,11 +3143,6 @@ class OfficeServicesAssistant:
                 img = capture_screen_b64(max_width=1280, quality=82)
                 if img:
                     imgs = [img]
-                elif SEBIntegrationBridge.is_isolated_desktop():
-                    restore_cursor()
-                    log("[CODE] Screen capture suspended: Safe Exam Browser is operating on an isolated desktop.")
-                    self.overlay.update(status="🛡️ SEB Mode", mode="Desktop Restricted", action="Screen capture suspended by SEB desktop policy.")
-                    return
             restore_cursor() # Instantly restore normal cursor so + never gets stuck!
 
             raw = query_ai(images_b64=imgs if imgs else None, mode="code")
