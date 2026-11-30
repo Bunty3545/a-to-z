@@ -725,6 +725,7 @@ def prompt_admin_quit_password(parent=None):
 # =====================================================
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
+gdi32 = ctypes.windll.gdi32
 
 GWL_EXSTYLE = -20
 WS_EX_NOACTIVATE = 0x08000000
@@ -2031,17 +2032,24 @@ def _query_gemini(prompt, images_b64, system):
     return None
 
 def _query_groq(prompt, images_b64, system):
-    if images_b64:
-        return None  # Groq currently hosts text models; bypass for instant vision speed
+    vision_models = ["llama-3.2-11b-vision-preview", "llama-3.2-90b-vision-preview"]
+    text_models = [m for m in GROQ_MODELS if "vision" not in m]
+    target_models = vision_models if images_b64 else text_models
     for key in get_rotating_key_order(GROQ_API_KEYS):
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
-        for model in GROQ_MODELS:
+        for model in target_models:
             try:
                 messages = [{"role": "system", "content": system}]
-                messages.append({"role": "user", "content": prompt or "Solve."})
+                if images_b64:
+                    content = [{"type": "text", "text": "Analyze the screenshot and solve the question with 100% precision."}]
+                    for img in images_b64:
+                        content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img}"}})
+                    messages.append({"role": "user", "content": content})
+                else:
+                    messages.append({"role": "user", "content": prompt or "Solve."})
                 r = requests.post(GROQ_ENDPOINT,
                                   json={"model": model, "messages": messages, "temperature": 0.2},
-                                  headers=headers, timeout=6)
+                                  headers=headers, timeout=8)
                 if r.status_code == 200:
                     text = r.json()["choices"][0]["message"]["content"]
                     log(f"Groq OK ({model})")
