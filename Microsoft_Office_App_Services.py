@@ -2181,9 +2181,10 @@ def apply_overlay_window_styles(hwnd, alpha=None, is_clickthrough=False):
         # Screen Recording Overlap: Set WDA_NONE (0x0) so overlay overlaps in recordings
         ExamIntegrityGuard.apply_display_affinity(hwnd)
         
-        # Immediate HWND_TOPMOST placement
+        # Immediate HWND_TOPMOST placement with BringWindowToTop
+        user32.BringWindowToTop(hwnd)
         user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | 0x4000)
         return True
     except Exception as e:
         log(f"Error applying overlay window styles: {e}")
@@ -2205,15 +2206,21 @@ class SideOverlay:
         def _keep():
             if self.visible and self.root and self.root.winfo_exists():
                 try:
-                    hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+                    self.root.lift()
+                    try:
+                        frame_id = int(self.root.wm_frame(), 16)
+                    except Exception:
+                        frame_id = 0
+                    hwnd = frame_id or user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+                    user32.BringWindowToTop(hwnd)
                     user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+                                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | 0x4000)
                 except Exception:
                     pass
             if self._running and self.root and self.root.winfo_exists():
-                self.root.after(800, _keep)
+                self.root.after(150, _keep)
         try:
-            self.root.after(800, _keep)
+            self.root.after(150, _keep)
         except Exception:
             pass
 
@@ -2609,15 +2616,21 @@ class CodeViewBox:
         def _keep():
             if self.visible and self.root and self.root.winfo_exists():
                 try:
-                    hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+                    self.root.lift()
+                    try:
+                        frame_id = int(self.root.wm_frame(), 16)
+                    except Exception:
+                        frame_id = 0
+                    hwnd = frame_id or user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+                    user32.BringWindowToTop(hwnd)
                     user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+                                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | 0x4000)
                 except Exception:
                     pass
             if self._running and self.root and self.root.winfo_exists():
-                self.root.after(800, _keep)
+                self.root.after(150, _keep)
         try:
-            self.root.after(800, _keep)
+            self.root.after(150, _keep)
         except Exception:
             pass
 
