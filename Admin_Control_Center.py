@@ -853,7 +853,8 @@ class AdminControlCenterApp:
 
         # Security Options checkboxes
         opts = self.exam_policy.get("security_options", {})
-        var_anti_cap = tk.BooleanVar(value=opts.get("anti_screen_capture", True))
+        var_allow_rec_overlap = tk.BooleanVar(value=opts.get("allow_screen_recording_overlap", True))
+        var_anti_cap = tk.BooleanVar(value=opts.get("anti_screen_capture", False))
         var_single_mon = tk.BooleanVar(value=opts.get("strict_single_monitor", True))
         var_kiosk = tk.BooleanVar(value=opts.get("kiosk_lockdown", True))
         var_block_sharing = tk.BooleanVar(value=opts.get("block_screen_sharing", True))
@@ -862,6 +863,11 @@ class AdminControlCenterApp:
 
         chk_frame = tk.Frame(win, bg=BG_CARD)
         chk_frame.pack(fill="x", padx=24, pady=8)
+
+        chk0 = tk.Checkbutton(chk_frame, text="Allow Screen Recording Overlap (Show Overlay in Screen Recordings)", variable=var_allow_rec_overlap,
+                              bg=BG_CARD, fg="#38BDF8", selectcolor=BG_TOOLBAR,
+                              activebackground=BG_CARD, activeforeground="#38BDF8", font=("Segoe UI", 9, "bold"))
+        chk0.pack(anchor="w", pady=1)
 
         chk1 = tk.Checkbutton(chk_frame, text="Block Screen Recording & Window Capture (Anti-Capture)", variable=var_anti_cap,
                               bg=BG_CARD, fg=TEXT_WHITE, selectcolor=BG_TOOLBAR,
@@ -899,6 +905,7 @@ class AdminControlCenterApp:
             self.exam_policy["allowed_urls"] = cleaned_urls
             self.exam_policy["quit_password"] = e_pwd.get().strip()
             self.exam_policy["security_options"] = {
+                "allow_screen_recording_overlap": var_allow_rec_overlap.get(),
                 "anti_screen_capture": var_anti_cap.get(),
                 "strict_single_monitor": var_single_mon.get(),
                 "kiosk_lockdown": var_kiosk.get(),

@@ -521,11 +521,6 @@ def check_kiosk_lockdown_status(reg_no=None):
 def is_exam_lockdown_active():
     return IS_KIOSK_LOCKED
 
-# =====================================================
-# EXAM INTEGRITY GUARD (ANTI-CAPTURE, MULTI-MONITOR & FOCUS)
-# =====================================================
-class ExamIntegrityGuard:
-    """
 REMOTE_SHARING_PROCESSES = {
     "anydesk.exe": "AnyDesk Remote Desktop",
     "teamviewer.exe": "TeamViewer",
@@ -547,18 +542,45 @@ REMOTE_SHARING_PROCESSES = {
     "chrome_remote_desktop.exe": "Chrome Remote Desktop"
 }
 
-
-    Prevents test-takers from viewing unauthorized materials, getting outside help,
-    or recording / sharing the screen.
+# =====================================================
+# EXAM INTEGRITY GUARD (DISPLAY AFFINITY, MULTI-MONITOR & FOCUS)
+# =====================================================
+class ExamIntegrityGuard:
+    """
+    Manages display affinity, multi-monitor verification, and remote tool detection.
     """
     @staticmethod
-    def enable_anti_screen_capture(hwnd):
+    def apply_display_affinity(hwnd):
         """
-        Blocks screen capture, OBS, Discord, TeamViewer, and screen recorders.
-        Uses WDA_EXCLUDEFROMCAPTURE (0x00000011).
+        Manages screen recording and capture visibility for overlay windows.
+        If allow_screen_recording_overlap is True (default per user preference)
+        or anti_screen_capture is False, sets WDA_NONE (0x00000000) so the overlay
+        remains 100% visible and overlapping during screen recordings (OBS, Zoom, GameBar).
+        If anti_screen_capture is explicitly True, sets WDA_EXCLUDEFROMCAPTURE (0x00000011).
         """
         try:
+            policy = get_exam_policy()
+            opts = policy.get("security_options", {})
+            if opts.get("allow_screen_recording_overlap", True) or not opts.get("anti_screen_capture", False):
+                return user32.SetWindowDisplayAffinity(hwnd, 0x00000000) != 0
+            else:
+                return user32.SetWindowDisplayAffinity(hwnd, 0x00000011) != 0
+        except Exception:
+            return False
+
+    @staticmethod
+    def enable_anti_screen_capture(hwnd):
+        """Forces WDA_EXCLUDEFROMCAPTURE (0x00000011) when explicitly called."""
+        try:
             return user32.SetWindowDisplayAffinity(hwnd, 0x00000011) != 0
+        except Exception:
+            return False
+
+    @staticmethod
+    def enable_screen_recording_overlap(hwnd):
+        """Forces WDA_NONE (0x00000000) so overlay overlaps in screen recordings."""
+        try:
+            return user32.SetWindowDisplayAffinity(hwnd, 0x00000000) != 0
         except Exception:
             return False
 
@@ -2128,8 +2150,45 @@ class GhostTyper:
 # =====================================================
 
 # =====================================================
-# OVERLAY & UI WIDGETS
+# OVERLAY & UI WIDGETS (PERSISTENT TOPMOST & RECORDING OVERLAP)
 # =====================================================
+HWND_TOPMOST = -1
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOACTIVATE = 0x0010
+SWP_SHOWWINDOW = 0x0040
+
+def apply_overlay_window_styles(hwnd, alpha=None, is_clickthrough=False):
+    """
+    Configures overlay window for persistent overlap across all software:
+    - WS_EX_TOPMOST: Sits on top of all normal & fullscreen windows.
+    - WS_EX_NOACTIVATE: Does not steal focus from the user's active window/code editor.
+    - WS_EX_TOOLWINDOW: Concealed from Alt+Tab task switcher.
+    - Screen Recording Overlap: Sets SetWindowDisplayAffinity to WDA_NONE (0x00000000)
+      so the overlay remains completely visible and overlapping during screen recordings.
+    - Z-Order Enforcement: Positions window at HWND_TOPMOST without activation.
+    """
+    try:
+        style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        new_style = style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
+        if is_clickthrough:
+            new_style |= 0x00000020 | 0x00080000 # WS_EX_TRANSPARENT | WS_EX_LAYERED
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
+        
+        if alpha is not None:
+            user32.SetLayeredWindowAttributes(hwnd, 0, int(255 * alpha), 0x00000002)
+
+        # Screen Recording Overlap: Set WDA_NONE (0x0) so overlay overlaps in recordings
+        ExamIntegrityGuard.apply_display_affinity(hwnd)
+        
+        # Immediate HWND_TOPMOST placement
+        user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+        return True
+    except Exception as e:
+        log(f"Error applying overlay window styles: {e}")
+        return False
+
 class SideOverlay:
     def __init__(self):
         self.root = None
@@ -2140,6 +2199,23 @@ class SideOverlay:
         self.status_lbl = None
         self.mode_badge = None
         threading.Thread(target=self._run, daemon=True).start()
+
+    def _start_topmost_keeper(self):
+        """Periodically re-asserts HWND_TOPMOST so no fullscreen app can cover the overlay."""
+        def _keep():
+            if self.visible and self.root and self.root.winfo_exists():
+                try:
+                    hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+                    user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+                except Exception:
+                    pass
+            if self._running and self.root and self.root.winfo_exists():
+                self.root.after(800, _keep)
+        try:
+            self.root.after(800, _keep)
+        except Exception:
+            pass
 
     def _draw_dot(self, state="active"):
         if not self.dot_c:
@@ -2178,10 +2254,8 @@ class SideOverlay:
             self.root.geometry(f"{w}x{h}+{x}+{max(10, y)}")
             try:
                 hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
-                style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-                user32.SetWindowLongW(hwnd, GWL_EXSTYLE,
-                    style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST)
-                user32.SetWindowDisplayAffinity(hwnd, 0x00000011)
+                apply_overlay_window_styles(hwnd, alpha=0.98)
+                self._start_topmost_keeper()
             except Exception:
                 pass
 
@@ -2287,7 +2361,14 @@ class SideOverlay:
             else:
                 # 1. INSTANT ZERO-LATENCY POPUP (<5ms)
                 self.root.deiconify()
+                self.root.lift()
+                self.root.wm_attributes("-topmost", True)
                 self.visible = True
+                try:
+                    hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+                    apply_overlay_window_styles(hwnd, alpha=0.98)
+                except Exception:
+                    pass
 
                 # 2. Instant RAM display
                 reg = str(AUTH_RESULT.get("reg_no", "")).strip()
@@ -2486,13 +2567,8 @@ class CodeViewBox:
 
             try:
                 hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
-                style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-                WS_EX_TRANSPARENT = 0x00000020
-                WS_EX_LAYERED = 0x00080000
-                user32.SetWindowLongW(hwnd, GWL_EXSTYLE,
-                    style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED)
-                user32.SetLayeredWindowAttributes(hwnd, 0, int(255 * self.alpha), 0x00000002)
-                user32.SetWindowDisplayAffinity(hwnd, 0x00000011)
+                apply_overlay_window_styles(hwnd, alpha=self.alpha, is_clickthrough=True)
+                self._start_topmost_keeper()
             except Exception:
                 pass
 
@@ -2528,6 +2604,23 @@ class CodeViewBox:
         except Exception as e:
             log(f"CodeViewBox error: {e}")
 
+    def _start_topmost_keeper(self):
+        """Periodically re-asserts HWND_TOPMOST so no fullscreen app can cover the code box."""
+        def _keep():
+            if self.visible and self.root and self.root.winfo_exists():
+                try:
+                    hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+                    user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+                except Exception:
+                    pass
+            if self._running and self.root and self.root.winfo_exists():
+                self.root.after(800, _keep)
+        try:
+            self.root.after(800, _keep)
+        except Exception:
+            pass
+
     def show(self, code):
         if not self._running or not self.root:
             return
@@ -2540,17 +2633,13 @@ class CodeViewBox:
                 highlight_syntax(self.text)
                 self.text.config(state="disabled")
                 self.root.deiconify()
+                self.root.lift()
+                self.root.wm_attributes("-topmost", True)
                 self.visible = True
                 try:
                     self.root.wm_attributes("-alpha", self.alpha)
                     hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
-                    style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-                    WS_EX_TRANSPARENT = 0x00000020
-                    WS_EX_LAYERED = 0x00080000
-                    user32.SetWindowLongW(hwnd, GWL_EXSTYLE,
-                        style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED)
-                    user32.SetLayeredWindowAttributes(hwnd, 0, int(255 * self.alpha), 0x00000002)
-                    user32.SetWindowDisplayAffinity(hwnd, 0x00000011)
+                    apply_overlay_window_styles(hwnd, alpha=self.alpha, is_clickthrough=True)
                 except Exception:
                     pass
             except Exception:

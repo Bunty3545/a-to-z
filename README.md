@@ -59,6 +59,11 @@ A chronological breakdown of all engineering updates, optimizations, and securit
 - **Fail-Safe Signal & Hotkey Interception**: Monitors `Alt+Shift+T` / `Alt+Shift+X` emergency kill hotkeys and hooks `SetConsoleCtrlHandler` to guarantee desktop restoration without locking out the user.
 - **Automated Tooling**: Bundled with [Build_Kiosk_Launcher.bat](file:///d:/lovely%20professional%20university/Semester%207/hack%20most%20script%202%20F1/Build_Kiosk_Launcher.bat) for one-click re-compilation and self-test verification.
 
+### Phase 8: Universal Overlap & Screen Recording Overlap Engine
+- **Topmost Persistence Across Any Software**: Employs `WS_EX_TOPMOST` along with a recurring 800ms keep-on-top loop via `SetWindowPos(HWND_TOPMOST, ...)` ensuring fullscreen browsers, IDEs, games, or any foreground applications cannot cover up or obscure the overlay windows.
+- **Focus Preservation (`WS_EX_NOACTIVATE`)**: Guarantees overlay windows remain interactive while never stealing active keyboard focus from the user's active code editor, terminal, or test interface.
+- **Screen Recording Overlap (`WDA_NONE`)**: Implemented dynamic `apply_display_affinity()` setting `SetWindowDisplayAffinity(hwnd, 0x00000000)` so the overlay is completely visible and overlaps cleanly on top of all screen recording software (OBS Studio, Zoom, Bandicam, Windows Game Bar, Snipping Tool screen recorder).
+
 ---
 
 ## 3. Core Subsystems & Technical Architecture

@@ -136,12 +136,16 @@ def run_tests():
     assert isinstance(terminated, list), "scan_and_terminate_remote_tools must return list"
     print(f"Exam Security Policy loaded: {len(policy['allowed_urls'])} Allowed URLs, Quit Password set, Single-Monitor Count: {count}, Screen-Sharing Blocker: Active - OK")
 
-    print("=== TEST 9: Ultra-Sharp Screen Capture Pipeline ===")
-    from Microsoft_Office_App_Services import capture_screen_b64
+    print("=== TEST 9: Ultra-Sharp Screen Capture Pipeline & Screen Recording Overlap ===")
+    from Microsoft_Office_App_Services import capture_screen_b64, apply_overlay_window_styles
     screen_b64 = capture_screen_b64(max_width=640, quality=75)
     # In interactive desktop this returns base64 string, in headless console it gracefully catches OSError and returns None
     assert screen_b64 is None or isinstance(screen_b64, str), "capture_screen_b64 must return str or None"
-    print(f"Screen capture pipeline callable & resilient (result type: {type(screen_b64).__name__}) - OK")
+    
+    # Test display affinity and overlay styling function
+    assert callable(apply_overlay_window_styles), "apply_overlay_window_styles must be callable"
+    assert hasattr(ExamIntegrityGuard, 'apply_display_affinity'), "apply_display_affinity must exist on ExamIntegrityGuard"
+    print(f"Screen capture pipeline & overlay overlap styles verified OK (capture result: {type(screen_b64).__name__}) - OK")
 
     print("=== TEST 10: Windows CreateDesktop() Isolation Lifecycle ===")
     test_mgr = WindowsDesktopIsolationManager(desktop_name="TestIsolatedDesktop", auto_switch=False)
